@@ -33,6 +33,14 @@ npm run build    # Release + Installer → src-tauri/target/release/bundle/nsis/
 | [docs/07-installer.md](docs/07-installer.md) | EXE-Installer bauen und verteilen |
 | [docs/08-roadmap.md](docs/08-roadmap.md) | Offene Punkte / nächste Schritte |
 
+## Lizenz
+
+Der eigene Projektinhalt steht unter der [Matisio Non-Commercial License](LICENSE):
+Nichtkommerzielle Nutzung, Änderungen und Weitergabe mit Namensnennung sind erlaubt.
+Kommerzielle Rechte bleiben ausschließlich `otto2me` vorbehalten; kommerzielle Nutzung
+durch andere erfordert eine vorherige schriftliche Erlaubnis. Abhängigkeiten und
+sonstige Drittanbieter-Inhalte behalten ihre jeweiligen Lizenzen.
+
 ## Projektstruktur
 
 ```
