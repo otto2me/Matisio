@@ -1,6 +1,8 @@
-# Matiso – Architektur- & Implementierungsspezifikation: Immich-Album-Plugin (Rust)
+# Matiso – Spezifikation: Read-only Immich-Plugin (Rust)
 
-Dieses Dokument beschreibt die Architektur, Rust-Traits, Sicherheitsmechanismen (`keyring` / Windows Credential Manager) und Synchronisationsabläufe für ein entkoppeltes **Immich-Plugin** in der Windows-Desktop-Anwendung **Matiso**.
+Dieses Dokument beschreibt den ersten Umsetzungsschritt für ein entkoppeltes **Immich-Plugin** in der Windows-Desktop-Anwendung **Matiso**: eine lesende Verbindung zur Immich-API mit API-Key. Das Plugin kann Alben und deren Assets abrufen und Immich-Assets optional lokalen Dateien zuordnen. Es verändert keine Daten in Immich.
+
+Schreibzugriffe und Album-Synchronisation sind nicht Teil des MVP. Sie sind als mögliche spätere Erweiterung in Abschnitt 7 beschrieben.
 
 ---
 
@@ -9,19 +11,20 @@ Dieses Dokument beschreibt die Architektur, Rust-Traits, Sicherheitsmechanismen 
 ### 1.1 Grundprinzipien
 * **Single Source of Truth (Dateien):** Das zentrale NAS-Archiv (inklusive konsolidiertem Bestand bis 2023 und fortlaufenden Jahrgängen) hält alle Originaldateien. Weder Matiso noch Immich erzeugen physische Duplikate für „Best of“-Auswahlen.
 * **Immich External Libraries:** Das NAS-Archiv ist in Immich als *External Library* eingebunden. Immich verwaltet eigene Asset-UUIDs und Metadaten, kennt aber den `originalPath` auf dem NAS.
-* **Event-basierte Best-ofs als Alben:** Jedes Event bzw. jeder Urlaub erhält ein eigenes Best-of-Album (z. B. `2026-10 Rom – Best of`). Alben sind in beiden Systemen reine Referenzlisten auf Assets.
+* **Immich im MVP nur lesend:** Matiso liest Alben, Asset-Metadaten und bei Bedarf Pfad-Suchergebnisse. Es legt keine Alben an und fügt Assets weder hinzu noch entfernt es diese.
+* **Event-basierte Best-ofs:** Im MVP bleiben Matiso-Alben lokal. Eine spätere Erweiterung kann sie mit Immich-Alben synchronisieren.
 * **Entkoppeltes Plugin-Interface (Cargo Workspace):** Da Rust über FFI keine stabile ABI garantiert, wird das Plugin-System als modularer Cargo-Workspace umgesetzt (`matiso-plugin-api` als Trait-Crate + `matiso-plugin-immich` als Implementierung). Optional kann später bei Bedarf ein Wasm- oder JSON-RPC-Adapter ergänzt werden.
 
 ### 1.2 Datenfluss
 ```text
 +---------------------------+       Rust Trait API        +-----------------------------+
 |   Matiso (Rust Desktop)   | <-------------------------> |    matiso-plugin-immich     |
-| - Lokaler Katalog / DB    |  (Alben, Pfade, Sync-Jobs)  | - PathMapper                |
-| - Event-Alben             |                             | - ImmichClient (reqwest)    |
+| - Lokaler Katalog / DB    |  (Alben, Pfade)             | - PathMapper                |
+| - Lokale Event-Alben      |                             | - ImmichClient (reqwest)    |
 | - Settings-UI             |                             | - SecretStore (keyring)     |
 +---------------------------+                             +-----------------------------+
              |                                                           |
-             | SMB / UNC (\\NAS\Fotos\...)                               | HTTPS + x-api-key
+             | SMB / UNC (\\NAS\Fotos\...)                               | HTTPS + x-api-key (read-only)
              v                                                           v
 +---------------------------+       External Library      +-----------------------------+
 |       NAS Storage         | <-------------------------> |       Immich Server         |
@@ -46,10 +49,11 @@ matiso/
     │       ├── lib.rs
     │       ├── client.rs              # Immich REST Client
     │       ├── mapper.rs              # Windows <-> Linux Pfad-Mapping
-    │       ├── secrets.rs             # Windows Credential Manager via `keyring`
-    │       └── sync.rs                # 3-Wege-Merge & Album-Abgleich
+    │       └── secrets.rs             # Windows Credential Manager via `keyring`
     └── matiso-desktop/                # GUI-Anwendung (Tauri / egui / iced / Slint)
 ```
+
+`sync.rs` und Schreiboperationen werden erst für die in Abschnitt 7 beschriebene Erweiterung benötigt.
 
 ### 2.2 Relevante Crates (`Cargo.toml`)
 
@@ -160,33 +164,6 @@ pub struct ResolvedRemoteAlbum {
     pub unmatched_assets: Vec<UnmatchedRemoteAsset>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum AlbumSyncDirection {
-    LocalOnly,
-    PushToRemote,
-    PullFromRemote,
-    Bidirectional,
-}
-
-#[derive(Debug, Clone)]
-pub struct AlbumSyncRequest {
-    pub local_album_id: String,
-    pub remote_album_id: Option<String>,
-    pub title: String,
-    pub description: Option<String>,
-    pub direction: AlbumSyncDirection,
-    pub current_local_paths: Vec<String>,
-    pub last_synced_local_paths: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct AlbumSyncResult {
-    pub remote_album_id: String,
-    pub final_local_paths: Vec<String>,
-    pub synced_remote_asset_ids: Vec<String>,
-    pub warnings: Vec<String>,
-}
-
 #[async_trait]
 pub trait MatisoPlugin: Send + Sync {
     fn plugin_id(&self) -> &'static str;
@@ -195,7 +172,7 @@ pub trait MatisoPlugin: Send + Sync {
 }
 
 #[async_trait]
-pub trait AlbumSyncPlugin: MatisoPlugin {
+pub trait AlbumReadPlugin: MatisoPlugin {
     async fn test_connection(
         &self,
         config: &PluginConnectionConfig,
@@ -218,14 +195,10 @@ pub trait AlbumSyncPlugin: MatisoPlugin {
         config: &PluginConnectionConfig,
         remote_album_id: &str,
     ) -> Result<ResolvedRemoteAlbum, PluginError>;
-
-    async fn sync_album(
-        &self,
-        config: &PluginConnectionConfig,
-        request: &AlbumSyncRequest,
-    ) -> Result<AlbumSyncResult, PluginError>;
 }
 ```
+
+Das MVP-Interface enthält absichtlich keine Methode, die Immich-Daten verändert. Synchronisations-Typen und -Methoden werden erst bei einer späteren Erweiterung ergänzt.
 
 ---
 
@@ -268,15 +241,19 @@ pub fn delete_api_key(credential_key: &str) -> Result<(), PluginError> {
 }
 ```
 
-### 4.2 UI-Aufbau der Plugin-Settings in Matiso
+### 4.2 UI-Aufbau der Plugin-Settings in Matiso (MVP)
 1. **Verbindung:**
    * Eingabefeld: *Immich Server URL* (z. B. `https://immich.deinedomain.de`)
    * Passwortfeld: *Immich API-Key* (speichert direkt über `save_api_key`)
    * Button: **„Verbindung testen“** → ruft `test_connection()` auf und zeigt Status (`Verbunden als <User> (Immich vX.Y.Z)`).
-2. **Pfad-Mapping-Tabelle:**
+   * Der API-Key wird nur für lesende API-Aufrufe verwendet. Wo die eingesetzte Immich-Version Berechtigungs-Scopes für API-Keys unterstützt, erhält der Key nur die benötigten Leseberechtigungen.
+2. **Immich-Daten ansehen:**
+   * Remote-Alben und deren Asset-Metadaten können geladen und in Matiso angezeigt werden.
+   * Im MVP gibt es keine Aktionen zum Erstellen, Ändern oder Löschen von Immich-Alben oder Album-Assets.
+3. **Pfad-Mapping-Tabelle (optional, wenn lokale Zuordnung benötigt wird):**
    * Liste von Regeln mit `Priorität`, `Lokaler Pfad (Windows / UNC)`, `Immich Pfad (Remote)` und `Case-Sensitive`.
    * Button: **„+ Regel hinzufügen“** (mit nativem Windows-Ordnerdialog für den lokalen Pfad).
-3. **Interaktiver Mapping-Tester:**
+4. **Interaktiver Mapping-Tester (optional):**
    * Textfeld: *Lokaler Test-Dateipfad* + Button **„Beispieldatei aus Matiso wählen“** (übernimmt automatisch den Pfad eines bekannten Bildes aus der lokalen Matiso-Datenbank).
    * Button: **„Mapping & Remote-Suche prüfen“** → ruft `verify_path_mapping(&config, &sample_path, true)` auf:
      * **Grün:** Regel greift + Asset in Immich unter `translated_remote_path` gefunden (inkl. Asset-ID).
@@ -395,9 +372,9 @@ fn starts_with_path_segment(
 
 ---
 
-## 6. Relevante Immich REST-API Endpunkte
+## 6. Immich REST-API Endpunkte für den Read-only-MVP
 
-Alle Anfragen über `reqwest::Client` senden:
+Alle Anfragen über `reqwest::Client` senden. Der Immich-Client implementiert im MVP ausschließlich die unten aufgeführten lesenden Operationen:
 * Header `x-api-key: <API_KEY>`
 * Header `Accept: application/json`
 
@@ -407,18 +384,63 @@ Alle Anfragen über `reqwest::Client` senden:
 | **Server-Version prüfen** | `GET /api/server/version` | Liefert `{ "major": ..., "minor": ..., "patch": ... }`. |
 | **Alle Alben auflisten** | `GET /api/albums` | Liefert Metadaten aller Alben (`id`, `albumName`, `assetCount`, `updatedAt`). |
 | **Album-Details & Assets laden** | `GET /api/albums/{id}` | Liefert `assets[]` mit `id`, `originalPath`, `originalFileName`. |
-| **Asset über Pfad suchen** | `POST /api/search/metadata` | Body: `{ "originalPath": "/mnt/nas/fotos/..." }` → liefert `assets.items[]`. |
+| **Asset über Pfad suchen (optional)** | `POST /api/search/metadata` | Semantisch lesende Suche; Body: `{ "originalPath": "/mnt/nas/fotos/..." }` → liefert `assets.items[]`. Der HTTP-POST darf keine Daten verändern. |
+
+Immich-API-Routen und Antwortformate können sich zwischen Versionen ändern. Vor der Implementierung ist eine unterstützte Immich-Version festzulegen und sind die verwendeten Endpunkte und DTOs gegen deren API-Spezifikation zu verifizieren. Bei inkompatiblen Antworten muss der Client einen sichtbaren Fehler liefern, nicht stillschweigend leere Alben oder Assets zurückgeben.
+
+## 7. Spätere Erweiterung: Album-Schreibzugriffe und Synchronisation
+
+Dieser Abschnitt ist **nicht Teil des Read-only-MVP**. Erst wenn die lesende Integration stabil ist und die Schreibrechte ausdrücklich freigegeben werden, kann die Synchronisation umgesetzt werden. Für diese Erweiterung muss ein API-Key mit den dafür erforderlichen Schreibberechtigungen separat eingerichtet werden. Die MVP-Implementierung darf die folgenden Endpunkte nicht aufrufen.
+
+Die folgenden Typen und die zusätzliche Plugin-Methode werden erst für diese Erweiterung in `matiso-plugin-api` ergänzt:
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AlbumSyncDirection {
+    LocalOnly,
+    PushToRemote,
+    PullFromRemote,
+    Bidirectional,
+}
+
+#[derive(Debug, Clone)]
+pub struct AlbumSyncRequest {
+    pub local_album_id: String,
+    pub remote_album_id: Option<String>,
+    pub title: String,
+    pub description: Option<String>,
+    pub direction: AlbumSyncDirection,
+    pub current_local_paths: Vec<String>,
+    pub last_synced_local_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AlbumSyncResult {
+    pub remote_album_id: String,
+    pub final_local_paths: Vec<String>,
+    pub synced_remote_asset_ids: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+#[async_trait]
+pub trait AlbumSyncPlugin: AlbumReadPlugin {
+    async fn sync_album(
+        &self,
+        config: &PluginConnectionConfig,
+        request: &AlbumSyncRequest,
+    ) -> Result<AlbumSyncResult, PluginError>;
+}
+```
+
+| Zweck | HTTP-Methode & Pfad | Payload / Hinweis |
+| :--- | :--- | :--- |
 | **Neues Album anlegen** | `POST /api/albums` | Body: `{ "albumName": "...", "description": "...", "assetIds": ["uuid1", ...] }`. |
 | **Assets zu Album hinzufügen** | `PUT /api/albums/{id}/assets` | Body: `{ "ids": ["uuid1", "uuid2"] }`. |
 | **Assets aus Album entfernen** | `DELETE /api/albums/{id}/assets` | Body: `{ "ids": ["uuid1"] }`. |
 
----
+Für einen bidirektionalen Abgleich speichert Matiso pro verknüpftem Album einen Snapshot (`last_synced_local_paths`). So können absichtliche Entfernungen auf einer Seite beim nächsten Abgleich berücksichtigt werden.
 
-## 7. Bidirektionale Album-Synchronisation (3-Wege-Merge)
-
-Um zu verhindern, dass Bilder, die auf einer Seite absichtlich aus einem Best-of-Album entfernt wurden, beim nächsten Sync wieder hinzugefügt werden, speichert Matiso pro verknüpftem Album einen Snapshot (`last_synced_local_paths`).
-
-### 7.1 Mengenberechnung (`sync.rs`)
+### 7.1 Mengenberechnung (`sync.rs`, Erweiterung)
 
 ```rust
 use std::collections::HashSet;
@@ -476,19 +498,28 @@ pub fn compute_bidirectional_delta(
 }
 ```
 
-### 7.2 Ablauf nach Sync-Modus
+### 7.2 Ablauf nach Sync-Modus (Erweiterung)
 * **`AlbumSyncDirection::Bidirectional`:** Berechnet `SyncDelta`, fügt `to_add_remote` per `PUT /api/albums/{id}/assets` hinzu, entfernt `to_remove_remote` per `DELETE /api/albums/{id}/assets`, aktualisiert das Matiso-Album auf `final_local_paths` und speichert `final_local_paths` als neuen Snapshot.
 * **`AlbumSyncDirection::PushToRemote`:** Gleicht Immich exakt auf `current_local_paths` an (`local \ remote` hinzufügen, `remote \ local` entfernen) und setzt den Snapshot auf `current_local_paths`.
 * **`AlbumSyncDirection::PullFromRemote`:** Übernimmt `remote_paths` in das Matiso-Album und setzt den Snapshot auf `remote_paths`.
 
 ---
 
-## 8. Umsetzungs-Checkliste für Rust
+## 8. Umsetzungs-Checkliste
 
-- [ ] **Crate `matiso-plugin-api` anlegen** und die Traits/Structs aus Abschnitt 3 definieren.
-- [ ] **Matiso-Datenbank erweitern:** Alben-Tabelle um `plugin_id`, `remote_album_id`, `sync_direction` und `last_synced_paths` (JSON-Array) ergänzen.
+### Read-only-MVP
+
+- [ ] **Crate `matiso-plugin-api` anlegen** und die Read-only-Traits/DTOs aus Abschnitt 3 definieren.
 - [ ] **Crate `matiso-plugin-immich` anlegen** und `keyring` (Windows Credential Manager) für den API-Key einbinden.
-- [ ] **`PathMapper` + Unit-Tests schreiben:** UNC-Pfade (`\\NAS\Fotos\...`), Laufwerksbuchstaben (`Z:\...`) und Linux-Pfade (`/mnt/...`) inkl. Case-Sensitivity testen.
-- [ ] **`ImmichClient` mit `reqwest` bauen:** `GET /api/users/me`, `POST /api/search/metadata`, `GET/POST/PUT/DELETE /api/albums` implementieren.
-- [ ] **Settings-View in `matiso-desktop` anbinden:** Server-URL, API-Key-Eingabe, Mapping-Regeln und den interaktiven **„Mapping & Remote-Suche prüfen“**-Button integrieren.
-- [ ] **Sync-Vorschau im UI anzeigen:** Vor dem Ausführen eines Syncs anzeigen, wie viele Bilder lokal/remote hinzugefügt oder entfernt werden.
+- [ ] **`ImmichClient` mit `reqwest` bauen:** Verbindungstest, Server-Version, Alben auflisten und Albumdetails laden; Pfadsuche nur bei Bedarf. Keine schreibenden HTTP-Methoden implementieren.
+- [ ] **Read-only API-Key verwenden:** Leseberechtigungen bevorzugen, sofern die konfigurierte Immich-Version Scopes unterstützt; Schlüssel niemals in Klartext-Konfigurationen oder Logs ablegen.
+- [ ] **API-Version und DTOs festlegen/verifizieren** und Fehler bei ungültigen oder inkompatiblen Antworten sichtbar machen.
+- [ ] **`PathMapper` + Unit-Tests schreiben**, falls lokale Zuordnung benötigt wird: UNC-Pfade (`\\NAS\Fotos\...`), Laufwerksbuchstaben (`Z:\...`) und Linux-Pfade (`/mnt/...`) inkl. Case-Sensitivity testen.
+- [ ] **Settings-View in `matiso-desktop` anbinden:** Server-URL, API-Key-Eingabe, Verbindungstest sowie lesende Anzeige von Alben/Assets; Mapping-Regeln und Mapping-Tester optional.
+- [ ] **Tests sicherstellen**, dass der MVP keine Immich-Schreiboperationen ausführt.
+
+### Spätere Erweiterung
+
+- [ ] Matiso-Album-Verknüpfungen, Sync-Richtung und `last_synced_paths` persistieren.
+- [ ] Schreiboperationen und Synchronisationslogik aus Abschnitt 7 implementieren.
+- [ ] Erforderliche Schreibberechtigungen explizit konfigurieren und vor Änderungen eine Sync-Vorschau anzeigen.
