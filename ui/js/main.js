@@ -1,20 +1,20 @@
 // Einstiegspunkt: verdrahtet Module, Menüs, Aktionen und Tastenkürzel.
-import { api, listen, mediaUrl, photoThumbUrl } from './api.js?v=20261203-1';
+import { api, listen, mediaUrl, photoThumbUrl } from './api.js?v=20261203-2';
 import {
   state, bus, I, F, runQuery, loadLibrary, trayIds, setSelection, patchItem, itemById, setting, saveSetting, isRemoteAsset,
-} from './state.js?v=20261203-1';
+} from './state.js?v=20261203-2';
 import { el, fmtDate, fmtDateShort, fmtSize, debounce, guard, toast, errMsg, starBurst } from './util.js?v=20261203-1';
 import { initLightbox, sectionItemIds, focusLightbox, thumbRect } from './lightbox.js?v=20261203-1';
 import { initLibrary, setView, render as renderLibrary } from './library.js?v=20261203-1';
 import { initPanels, togglePanel, openTagPanel } from './panels.js?v=20261203-1';
-import { initViewer, openViewer, viewerOpen } from './viewer.js?v=20261203-6';
+import { initViewer, openViewer, viewerOpen } from './viewer.js?v=20261203-7';
 import { initSlideshow, startSlideshow } from './slideshow.js?v=20261203-1';
 import { initMenubar } from './menu.js?v=20261203-1';
 import {
   prompt, confirm, showMenu, folderManager, addFolders, propsDialog, exportDialog, progressDialog, optionsDialog,
   welcomeDialog, aboutDialog, shortcutsDialog, pickAlbum, immichDialog,
-} from './dialogs.js?v=20261203-1';
-import { Renderer, loadBitmap, computeStats, buildParams, parseFilters } from './gl.js?v=20261203-1';
+} from './dialogs.js?v=20261203-2';
+import { Renderer, loadBitmap, computeStats, buildParams, parseFilters } from './gl.js?v=20261203-3';
 
 // ---------------------------------------------------------------------------
 // Aktionen

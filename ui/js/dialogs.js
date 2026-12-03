@@ -1,7 +1,7 @@
 // Dialoge und Kontextmenüs.
-import { api, pickFolders } from './api.js?v=20261203-1';
+import { api, pickFolders } from './api.js?v=20261203-2';
 import { el, fmtSize, guard, toast } from './util.js?v=20261203-1';
-import { state, saveSetting, setting } from './state.js?v=20261203-1';
+import { state, saveSetting, setting } from './state.js?v=20261203-2';
 
 const overlay = () => document.getElementById('overlay-root');
 
@@ -310,6 +310,26 @@ export async function immichDialog() {
     value: setting('immich_original_delay_seconds', '2'),
     disabled: !enabled.checked,
   });
+  const editDir = el('input', {
+    type: 'text',
+    value: setting('immich_edit_dir', ''),
+    placeholder: 'Lokalen Zielordner für bearbeitete JPEG-Kopien wählen',
+  });
+  const editDirButton = el('button', {
+    onclick: async () => {
+      const selected = await pickFolders(false, 'Speicherort für Immich-Bearbeitungen wählen');
+      if (!selected[0]) return;
+      editDir.value = selected[0];
+      try {
+        await saveSetting('immich_edit_dir', editDir.value);
+        showStatus('Speicherort für lokale Immich-Bearbeitungen gespeichert.');
+      } catch (err) {
+        showError(`Speicherort konnte nicht gespeichert werden: ${err}`);
+      }
+    },
+  }, 'Durchsuchen …');
+  const editDirLabel = el('label', {}, 'Speicherort für lokale Bearbeitungen');
+  const editDirHint = el('div', { class: 'hint' }, 'Immich bleibt unverändert. Bearbeitete Bilder werden als JPEG-Kopie in diesem Ordner gespeichert.');
   const delayLabel = el('label', {}, 'Original automatisch laden nach (Sekunden; 0 = sofort)');
   const updateEnabledControls = () => {
     originalDelay.disabled = !enabled.checked;
@@ -352,6 +372,16 @@ export async function immichDialog() {
     status.textContent = text;
     status.style.color = '';
   };
+  editDir.addEventListener('change', async () => {
+    try {
+      await saveSetting('immich_edit_dir', editDir.value.trim());
+      showStatus(editDir.value.trim()
+        ? 'Speicherort für lokale Immich-Bearbeitungen gespeichert.'
+        : 'Speicherort für lokale Immich-Bearbeitungen entfernt.');
+    } catch (err) {
+      showError(`Speicherort konnte nicht gespeichert werden: ${err}`);
+    }
+  });
   const storeConfig = async () => {
     const url = baseUrl.value.trim();
     if (!url) {
@@ -390,6 +420,7 @@ export async function immichDialog() {
       }
       await saveSetting('immich_enabled', enabled.checked ? '1' : '0');
       await saveSetting('immich_original_delay_seconds', String(delay));
+      await saveSetting('immich_edit_dir', editDir.value.trim());
       updateEnabledControls();
       showStatus(configured ? 'Einstellungen gespeichert. API-Key liegt im Windows Credential Manager.' : 'Server-URL gespeichert. Bitte einen API-Key hinterlegen.');
       return url;
@@ -451,6 +482,9 @@ export async function immichDialog() {
     el('label', { class: 'check' }, enabled, 'Immich-Plugin aktivieren und Alben in der Bibliothek anzeigen'),
     delayLabel,
     originalDelay,
+    editDirLabel,
+    el('div', { class: 'row' }, editDir, editDirButton),
+    editDirHint,
     status,
     el('div', { style: { marginTop: '12px', fontWeight: '600' } }, 'Alben'),
     albums,

@@ -1,5 +1,5 @@
 // Linke Bibliotheksliste: Sammlungen, Alben, Personen, Stichwörter, Ordner.
-import { state, bus, runQuery } from './state.js?v=20261203-1';
+import { state, bus, runQuery } from './state.js?v=20261203-2';
 import { el, yearOf } from './util.js?v=20261203-1';
 import { scrollToSection } from './lightbox.js?v=20261203-1';
 

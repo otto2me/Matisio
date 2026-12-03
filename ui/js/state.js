@@ -1,5 +1,5 @@
 // Zentraler Anwendungszustand.
-import { api } from './api.js?v=20261203-1';
+import { api } from './api.js?v=20261203-2';
 import { Emitter, guard } from './util.js?v=20261203-1';
 
 export const F = { STAR: 1, VIDEO: 2, RAW: 4, EDITED: 8, HIDDEN: 16, GEO: 32, FACES: 64 };

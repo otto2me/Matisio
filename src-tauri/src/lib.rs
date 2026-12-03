@@ -282,6 +282,7 @@ pub fn run() {
             commands::set_folder_info,
             commands::save_edits,
             commands::save_rendered,
+            commands::save_immich_edited,
             commands::revert_original,
             commands::export_photo,
             commands::reveal,

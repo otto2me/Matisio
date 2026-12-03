@@ -1,12 +1,12 @@
 // Viewer & Bildbearbeitung (Picasa: Doppelklick auf ein Foto).
-import { api, mediaUrl, photoThumbUrl, immichMediaUrl } from './api.js?v=20261203-1';
-import { state, bus, I, F, patchItem, itemById, isRemoteAsset, setting } from './state.js?v=20261203-1';
+import { api, mediaUrl, photoThumbUrl, immichMediaUrl } from './api.js?v=20261203-2';
+import { state, bus, I, F, patchItem, itemById, isRemoteAsset, setting } from './state.js?v=20261203-2';
 import { el, fmtDate, fmtSize, guard, toast, debounce, clamp, starBurst } from './util.js?v=20261203-1';
 import {
   Renderer, loadBitmap, computeStats, buildParams, parseFilters, formatFilters, FILTER_NAMES, num,
   parseRect64, formatRect64, outputToSource, rgbToHex, hexToRgb, MAX_TILT_DEG,
-} from './gl.js?v=20261203-2';
-import { confirm, prompt, modal } from './dialogs.js?v=20261203-1';
+} from './gl.js?v=20261203-3';
+import { confirm, prompt, modal } from './dialogs.js?v=20261203-2';
 
 let root;
 let R = null; // Renderer
@@ -18,7 +18,7 @@ const V = {
   open: false, id: null, ids: [], detail: null, bitmap: null, stats: null,
   filters: [], rotate: 0, undo: [], redo: [], extra: null, mode: 'none',
   view: { zoom: 1, panX: 0, panY: 0 }, loadSeq: 0, dirty: false, faces: false,
-  remoteOriginalLoaded: false, remoteOriginalLoading: false,
+  remoteOriginalLoaded: false, remoteOriginalLoading: false, remoteEditing: false,
 };
 const ui = {};
 let remoteOriginalTimer = null;
@@ -116,6 +116,8 @@ export function initViewer() {
   ui.saveBtn = el('button', { title: 'Bearbeitungen in die Datei schreiben (Original wird in .picasaoriginals gesichert)', onclick: () => saveToFile() }, '💾 Speichern');
   ui.revertBtn = el('button', { title: 'Original aus .picasaoriginals wiederherstellen', onclick: () => revertOriginal() }, '⟲ Original');
   ui.originalBtn = el('button', { class: 'hidden', title: 'Originalbild von Immich laden', onclick: () => loadRemoteOriginal() }, '⬇ Original laden');
+  ui.remoteEditBtn = el('button', { class: 'hidden', title: 'Bearbeitung des Immich-Originals aktivieren', onclick: () => activateRemoteEditing() }, '✎ Bearbeiten');
+  ui.remoteSaveBtn = el('button', { class: 'hidden', title: 'Bearbeitete JPEG-Kopie lokal speichern', onclick: () => saveRemoteEdited() }, '💾 Lokal speichern');
   ui.info = el('div', { class: 'v-info grow' });
   ui.localTools = el('div', { class: 'v-local-tools' },
     el('button', { title: 'Links drehen', onclick: () => rotate(-1) }, '↺'),
@@ -131,6 +133,8 @@ export function initViewer() {
   const tools = el('div', { class: 'v-tools' },
     el('button', { title: 'Einpassen', onclick: () => { ui.zoom.value = 100; V.view = { zoom: 1, panX: 0, panY: 0 }; redraw(); } }, '⤢'),
     ui.zoom,
+    ui.remoteEditBtn,
+    ui.remoteSaveBtn,
     ui.originalBtn,
     ui.info,
     ui.localTools,
@@ -202,6 +206,8 @@ async function loadSafe(id) {
 
 export async function closeViewer() {
   if (!V.open) return;
+  if (isRemoteAsset(V.id) && V.dirty &&
+      !await confirm('Ungespeicherte Bearbeitung', 'Diese Immich-Bearbeitung wurde noch nicht lokal gespeichert. Soll sie verworfen werden?', 'Verwerfen')) return;
   clearRemoteTimers();
   await flushSave();
   V.open = false;
@@ -219,6 +225,8 @@ async function step(d) {
 }
 
 async function load(id) {
+  if (isRemoteAsset(V.id) && V.dirty && id !== V.id &&
+      !await confirm('Ungespeicherte Bearbeitung', 'Diese Immich-Bearbeitung wurde noch nicht lokal gespeichert. Soll sie verworfen werden?', 'Verwerfen')) return;
   clearRemoteTimers();
   await flushSave();
   const seq = ++V.loadSeq;
@@ -239,12 +247,19 @@ async function load(id) {
   const remote = isRemoteAsset(id);
   V.remoteOriginalLoaded = false;
   V.remoteOriginalLoading = false;
+  V.remoteEditing = false;
+  V.dirty = false;
   ui.remoteStatus.classList.add('hidden');
   ui.captionBox.classList.toggle('hidden', remote);
   ui.localTools.classList.toggle('hidden', remote);
   ui.originalBtn.classList.toggle('hidden', !remote);
   ui.originalBtn.disabled = false;
   ui.originalBtn.textContent = '⬇ Original laden';
+  ui.remoteEditBtn.classList.toggle('hidden', !remote);
+  ui.remoteEditBtn.disabled = false;
+  ui.remoteEditBtn.textContent = '✎ Bearbeiten';
+  ui.remoteSaveBtn.classList.toggle('hidden', !remote || !V.remoteEditing);
+  ui.remoteSaveBtn.disabled = true;
   ui.infoBox.classList.toggle('hidden', remote);
   ui.panel.style.pointerEvents = remote ? 'none' : '';
   ui.panel.style.opacity = remote ? '.4' : '';
@@ -292,6 +307,8 @@ async function load(id) {
   ui.panel.style.opacity = remote ? '.4' : '';
   ui.localTools.classList.toggle('hidden', remote);
   ui.originalBtn.classList.toggle('hidden', !remote || d.remoteVideo);
+  ui.remoteEditBtn.classList.toggle('hidden', !remote || d.remoteVideo);
+  ui.remoteSaveBtn.classList.toggle('hidden', !remote || d.remoteVideo || !V.remoteEditing);
   ui.originalBtn.disabled = false;
   updateChrome();
   if (!remote) updateCamInfo();
@@ -371,6 +388,49 @@ function scheduleRemoteOriginal(id, seq, delaySeconds) {
   }, delaySeconds * 1000);
 }
 
+function updateRemoteEditingUi() {
+  const canEdit = V.remoteEditing && V.remoteOriginalLoaded;
+  ui.panel.style.pointerEvents = canEdit ? '' : 'none';
+  ui.panel.style.opacity = canEdit ? '' : '.4';
+  ui.remoteSaveBtn.classList.toggle('hidden', !V.remoteEditing);
+  ui.remoteSaveBtn.disabled = !canEdit || !V.dirty;
+  ui.remoteEditBtn.textContent = canEdit
+    ? '✓ Bearbeitung aktiv'
+    : V.remoteEditing && V.remoteOriginalLoading ? 'Original wird geladen …'
+      : V.remoteEditing ? '✎ Bearbeiten erneut'
+        : '✎ Bearbeiten';
+  ui.remoteEditBtn.disabled = V.remoteEditing && V.remoteOriginalLoading;
+}
+
+async function activateRemoteEditing() {
+  if (!isRemoteAsset(V.id) || V.detail?.remoteVideo) return;
+  if (!setting('immich_edit_dir', '').trim()) {
+    toast('Bitte unter Tools > Immich zuerst einen lokalen Speicherort für Bearbeitungen festlegen.', true, 7000);
+    return;
+  }
+  V.remoteEditing = true;
+  updateRemoteEditingUi();
+  if (V.remoteOriginalLoaded) {
+    renderTab();
+    return;
+  }
+  await loadRemoteOriginal();
+}
+
+async function saveRemoteEdited() {
+  if (!V.remoteEditing || !V.remoteOriginalLoaded || !V.dirty || !V.bitmap || !R) return;
+  const fileName = state.remoteAssets.get(V.id)?.originalFileName || V.detail?.filename || 'Immich-Foto';
+  try {
+    const bytes = await R.renderToJpeg(buildParams(V.filters, V.rotate, V.stats), 1e9, 0.95);
+    const path = await api.saveImmichEdited(fileName, bytes);
+    V.dirty = false;
+    updateRemoteEditingUi();
+    toast(`Bearbeitete Kopie gespeichert: ${path}`, false, 8000);
+  } catch (e) {
+    toast(`Bearbeitete Kopie konnte nicht gespeichert werden: ${e?.message || e}`, true, 8000);
+  }
+}
+
 async function loadRemoteOriginal(automatic = false) {
   if (!isRemoteAsset(V.id) || V.detail?.remoteVideo || V.remoteOriginalLoaded || V.remoteOriginalLoading || ui.originalBtn.disabled) return;
   clearTimeout(remoteOriginalTimer);
@@ -383,6 +443,7 @@ async function loadRemoteOriginal(automatic = false) {
   V.remoteOriginalLoading = true;
   ui.originalBtn.disabled = true;
   ui.originalBtn.textContent = automatic ? 'Auto-Original lädt …' : 'Original lädt …';
+  updateRemoteEditingUi();
   const updateProgress = () => {
     if (seq !== V.loadSeq) return;
     const seconds = Math.floor((Date.now() - started) / 1000);
@@ -406,6 +467,7 @@ async function loadRemoteOriginal(automatic = false) {
     ui.originalBtn.textContent = '✓ Original geladen';
     ui.placeholder.classList.add('hidden');
     ui.canvas.classList.remove('hidden');
+    updateRemoteEditingUi();
     updateCamInfo();
     redraw();
     renderTab();
@@ -420,6 +482,7 @@ async function loadRemoteOriginal(automatic = false) {
     if (seq === V.loadSeq && id === V.id) {
       V.remoteOriginalLoading = false;
       ui.originalBtn.disabled = V.remoteOriginalLoaded;
+      updateRemoteEditingUi();
     }
   }
 }
@@ -578,6 +641,7 @@ function commit(list, { from = null } = {}) {
   updateChrome();
   redraw();
   renderTab();
+  if (isRemoteAsset(V.id)) updateRemoteEditingUi();
 }
 
 function undo() {
@@ -589,6 +653,7 @@ function undo() {
   updateChrome();
   redraw();
   renderTab();
+  if (isRemoteAsset(V.id)) updateRemoteEditingUi();
 }
 
 function redo() {
@@ -600,6 +665,7 @@ function redo() {
   updateChrome();
   redraw();
   renderTab();
+  if (isRemoteAsset(V.id)) updateRemoteEditingUi();
 }
 
 function resetAll() {

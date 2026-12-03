@@ -56,6 +56,7 @@ export const api = {
   setFolderInfo: (id, title, description, place) => invoke('set_folder_info', { id, title, description, place }),
   saveEdits: (id, filters, thumbBytes) => invokeRaw('save_edits', thumbBytes, { id, filters }),
   saveRendered: (id, jpegBytes) => invokeRaw('save_rendered', jpegBytes, { id }),
+  saveImmichEdited: (fileName, jpegBytes) => invokeRaw('save_immich_edited', jpegBytes, { fileName }),
   revertOriginal: (id) => invoke('revert_original', { id }),
   exportPhoto: (id, dest, max, quality, bytes) => invokeRaw('export_photo', bytes, { id, dest, max, quality }),
   reveal: (id) => invoke('reveal', { id }),

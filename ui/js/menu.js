@@ -1,6 +1,6 @@
 // Menüleiste im Stil klassischer Desktop-Anwendungen.
 import { el } from './util.js?v=20261203-1';
-import { showMenu, closeMenu } from './dialogs.js?v=20261203-1';
+import { showMenu, closeMenu } from './dialogs.js?v=20261203-2';
 
 let bar;
 let openIdx = -1;

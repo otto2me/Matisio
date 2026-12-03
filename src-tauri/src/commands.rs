@@ -1224,6 +1224,47 @@ pub fn save_rendered(app: AppHandle, st: State<AppState>, request: tauri::ipc::R
     Ok(())
 }
 
+fn immich_edited_filename(file_name: &str) -> String {
+    let source_stem = Path::new(file_name)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("Immich-Foto");
+    let stem: String = source_stem
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                '_'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    let stem = stem.trim_matches(|ch| ch == ' ' || ch == '.');
+    let stem = if stem.is_empty() { "Immich-Foto" } else { stem };
+    format!("{stem}-bearbeitet.jpg")
+}
+
+/// Speichert die gerenderte Immich-Bearbeitung als neue lokale JPEG-Datei.
+#[tauri::command]
+pub fn save_immich_edited(st: State<AppState>, request: tauri::ipc::Request<'_>) -> R<String> {
+    let file_name = header(&request, "x-file-name")?;
+    let jpeg = raw_body(&request)?;
+    if jpeg.len() < 4 || jpeg[..2] != [0xFF, 0xD8] {
+        return Err("Die bearbeitete Ausgabe ist kein gültiges JPEG.".into());
+    }
+
+    let dir = st.db.setting("immich_edit_dir").unwrap_or_default();
+    if dir.trim().is_empty() {
+        return Err("Bitte zuerst in den Immich-Einstellungen einen lokalen Speicherort festlegen.".into());
+    }
+    let dir = PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).map_err(e)?;
+
+    let target = unique_target(&dir, &immich_edited_filename(&file_name));
+    metadata::atomic_write(&target, &jpeg).map_err(e)?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
 /// Stellt das Original aus `.picasaoriginals` wieder her.
 #[tauri::command]
 pub fn revert_original(app: AppHandle, st: State<AppState>, id: i64) -> R<()> {

@@ -1,7 +1,7 @@
 // Lightbox: virtualisiertes Thumbnail-Raster mit Ordner-Abschnitten (wie Picasa).
 // Es existieren nur DOM-Knoten für sichtbare Thumbnails → auch 100.000 Fotos scrollen flüssig.
-import { photoThumbUrl } from './api.js?v=20261203-1';
-import { state, bus, I, F, setSelection, isRemoteAsset } from './state.js?v=20261203-1';
+import { photoThumbUrl } from './api.js?v=20261203-2';
+import { state, bus, I, F, setSelection, isRemoteAsset } from './state.js?v=20261203-2';
 import { el, fmtDate, clamp } from './util.js?v=20261203-1';
 
 const GUTTER = 24;

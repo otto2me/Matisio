@@ -1,8 +1,8 @@
 // Diashow (Vollbild, Überblendung, Bearbeitungen werden angewendet).
-import { api, mediaUrl, setFullscreen } from './api.js?v=20261203-1';
-import { patchItem, F } from './state.js?v=20261203-1';
+import { api, mediaUrl, setFullscreen } from './api.js?v=20261203-2';
+import { patchItem, F } from './state.js?v=20261203-2';
 import { el, guard, starBurst } from './util.js?v=20261203-1';
-import { Renderer, loadBitmap, computeStats, buildParams, parseFilters } from './gl.js?v=20261203-1';
+import { Renderer, loadBitmap, computeStats, buildParams, parseFilters } from './gl.js?v=20261203-3';
 
 let root;
 const S = { on: false, ids: [], i: 0, playing: true, secs: 3, timer: null, layers: [], cur: 0, seq: 0, uiTimer: null };

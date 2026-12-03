@@ -2,7 +2,7 @@
 
 Dieses Dokument beschreibt den ersten Umsetzungsschritt für ein entkoppeltes **Immich-Plugin** in der Windows-Desktop-Anwendung **Matiso**: eine lesende Verbindung zur Immich-API mit API-Key. Das Plugin kann Alben und deren Assets abrufen und Immich-Assets optional lokalen Dateien zuordnen. Es verändert keine Daten in Immich.
 
-Schreibzugriffe und Album-Synchronisation sind nicht Teil des MVP. Sie sind als mögliche spätere Erweiterung in Abschnitt 7 beschrieben.
+Schreibzugriffe auf Immich und Album-Synchronisation sind nicht Teil des MVP. Bildbearbeitungen können ausdrücklich aktiviert und ausschließlich als neue lokale JPEG-Kopien gespeichert werden; Immich bleibt unverändert.
 
 ---
 
@@ -11,7 +11,7 @@ Schreibzugriffe und Album-Synchronisation sind nicht Teil des MVP. Sie sind als 
 ### 1.1 Grundprinzipien
 * **Single Source of Truth (Dateien):** Das zentrale NAS-Archiv (inklusive konsolidiertem Bestand bis 2023 und fortlaufenden Jahrgängen) hält alle Originaldateien. Weder Matiso noch Immich erzeugen physische Duplikate für „Best of“-Auswahlen.
 * **Immich External Libraries:** Das NAS-Archiv ist in Immich als *External Library* eingebunden. Immich verwaltet eigene Asset-UUIDs und Metadaten, kennt aber den `originalPath` auf dem NAS.
-* **Immich im MVP nur lesend:** Matiso listet Immich-Alben dauerhaft in der normalen Bibliothek und lädt Asset-Metadaten, Thumbnails sowie auf Wunsch Originale. Es legt keine Alben an und fügt Assets weder hinzu noch entfernt es diese.
+* **Immich im MVP nur lesend:** Matiso listet Immich-Alben dauerhaft in der normalen Bibliothek und lädt Asset-Metadaten, Thumbnails sowie auf Wunsch Originale. Es legt keine Alben an und fügt Assets weder hinzu noch entfernt es diese. Eine aktivierte Bildbearbeitung speichert gerenderte JPEG-Kopien ausschließlich in einem konfigurierten lokalen Ordner.
 * **Event-basierte Best-ofs:** Im MVP bleiben Matiso-Alben lokal. Eine spätere Erweiterung kann sie mit Immich-Alben synchronisieren.
 * **Entkoppeltes Plugin-Interface (Cargo Workspace):** Da Rust über FFI keine stabile ABI garantiert, wird das Plugin-System als modularer Cargo-Workspace umgesetzt (`matiso-plugin-api` als Trait-Crate + `matiso-plugin-immich` als Implementierung). Optional kann später bei Bedarf ein Wasm- oder JSON-RPC-Adapter ergänzt werden.
 
@@ -255,7 +255,8 @@ pub fn delete_api_key(credential_key: &str) -> Result<(), PluginError> {
 2. **Immich-Daten ansehen:**
    * Immich-Alben erscheinen nach der einmaligen Einrichtung automatisch als eigener Bereich in der normalen Matiso-Seitenleiste.
    * Beim Öffnen eines Albums erscheinen die Assets im gewohnten Raster. Thumbnails und Vorschauen werden mit dem API-Key über ein Tauri-URL-Protokoll geladen; der Schlüssel wird weder an den Browser noch in URL-Parameter weitergegeben.
-   * Das Plugin kann in den Einstellungen aktiviert oder deaktiviert werden. Im Viewer bleibt zunächst das Thumbnail sichtbar; nach einer einstellbaren Wartezeit von 0 bis 30 Sekunden wird das Original automatisch nachgeladen. Alternativ kann es manuell angefordert werden. Ein sichtbarer Countdown zeigt, wann der automatische Abruf startet. Das Histogramm erscheint erst mit dem Original. Bearbeitungs- und Schreibaktionen bleiben für Immich-Assets deaktiviert.
+   * Das Plugin kann in den Einstellungen aktiviert oder deaktiviert werden. Im Viewer bleibt zunächst das Thumbnail sichtbar; nach einer einstellbaren Wartezeit von 0 bis 30 Sekunden wird das Original automatisch nachgeladen. Alternativ kann es manuell angefordert werden. Ein sichtbarer Countdown zeigt, wann der automatische Abruf startet. Das Histogramm erscheint erst mit dem Original.
+   * **Bearbeiten** schaltet die Bildbearbeitung für das geladene Original frei. **Lokal speichern** schreibt eine neue JPEG-Kopie in den in den Immich-Einstellungen konfigurierten Ordner; Namenskonflikte werden durch einen Zähler vermieden. Immich-Original und Immich-Metadaten bleiben unverändert.
    * Im MVP gibt es keine Aktionen zum Erstellen, Ändern oder Löschen von Immich-Alben oder Album-Assets.
 3. **Pfad-Mapping-Tabelle (optional, wenn lokale Zuordnung benötigt wird):**
    * Liste von Regeln mit `Priorität`, `Lokaler Pfad (Windows / UNC)`, `Immich Pfad (Remote)` und `Case-Sensitive`.
