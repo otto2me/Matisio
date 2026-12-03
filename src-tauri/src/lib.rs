@@ -207,6 +207,7 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler![
+            commands::exit_app,
             commands::get_roots,
             commands::set_roots,
             commands::rescan,

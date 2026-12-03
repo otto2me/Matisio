@@ -20,6 +20,11 @@ pub struct AppState {
     pub watcher: Arc<Watcher>,
 }
 
+#[tauri::command]
+pub fn exit_app(app: AppHandle) {
+    app.exit(0);
+}
+
 type R<T> = Result<T, String>;
 
 fn e<E: std::fmt::Display>(err: E) -> String {

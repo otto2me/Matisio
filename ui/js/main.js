@@ -453,7 +453,7 @@ function menus() {
       { label: 'Umbenennen …', key: 'F2', disabled: !one(), action: () => doRename([...state.selection][0]) },
       { label: 'In den Papierkorb …', key: 'Entf', disabled: !sel().length, action: () => doDelete() },
       '-',
-      { label: 'Beenden', key: 'Alt+F4', action: () => window.__TAURI__.window.getCurrentWindow().close() },
+      { label: 'Beenden', key: 'Alt+F4', action: () => guard(() => api.exitApp()) },
     ] },
     { label: 'Bearbeiten', items: () => [
       { label: 'Alles auswählen', key: 'Strg+A', action: () => selectAll() },

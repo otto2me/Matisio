@@ -22,6 +22,7 @@ export function invokeRaw(cmd, bytes, params) {
 }
 
 export const api = {
+  exitApp: () => invoke('exit_app'),
   getRoots: () => invoke('get_roots'),
   setRoots: (roots) => invoke('set_roots', { roots }),
   rescan: (folderId = null) => invoke('rescan', { folderId }),
