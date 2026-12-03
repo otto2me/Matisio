@@ -1,6 +1,6 @@
 // Zentraler Anwendungszustand.
-import { api } from './api.js';
-import { Emitter, guard } from './util.js';
+import { api } from './api.js?v=20261203-1';
+import { Emitter, guard } from './util.js?v=20261203-1';
 
 export const F = { STAR: 1, VIDEO: 2, RAW: 4, EDITED: 8, HIDDEN: 16, GEO: 32, FACES: 64 };
 // Item-Felder (kompakte Arrays aus dem Backend)
@@ -21,6 +21,10 @@ export const state = {
   focus: null,
   held: new Set(),
   heldItems: new Map(), // id → item (falls nicht mehr im aktuellen Ergebnis)
+  immichAlbums: [],
+  immichConfig: null,
+  remoteAssets: new Map(),
+  remoteLoadError: false,
   thumbSize: 144,
   folderSort: 'date_desc',
   folderView: 'flat',
@@ -46,6 +50,10 @@ export async function loadLibrary() {
 }
 
 let querySeq = 0;
+function retainHeldRemoteAssets() {
+  state.remoteAssets = new Map([...state.remoteAssets].filter(([id]) => state.held.has(id)));
+}
+
 export async function runQuery({ keepScroll = true } = {}) {
   const seq = ++querySeq;
   const q = {
@@ -65,6 +73,55 @@ export async function runQuery({ keepScroll = true } = {}) {
     folder_sort: state.folderSort,
   };
   const t0 = performance.now();
+  if (state.view.view === 'immich_album') {
+    const res = await guard(async () => {
+      if (!state.immichConfig?.api_key_configured) throw new Error('Immich ist noch nicht eingerichtet.');
+      const album = await api.immichGetAlbum(state.immichConfig.base_url, q.id);
+      const items = album.assets.map((asset) => {
+        const id = `immich:${asset.id}`;
+        const flags = asset.type === 'VIDEO' ? F.VIDEO : 0;
+        const parsedDate = asset.localDateTime ? Date.parse(asset.localDateTime) : NaN;
+        const taken = Number.isFinite(parsedDate) ? Math.floor(parsedDate / 1000) : 0;
+        return [id, 0, asset.width || 0, asset.height || 0, flags, asset.id, taken];
+      });
+      return { album, items };
+    });
+    if (seq !== querySeq) return;
+    if (!res) {
+      retainHeldRemoteAssets();
+      state.remoteLoadError = true;
+      state.result = { sections: [], items: [] };
+      state.index.clear();
+      state.selection.clear();
+      state.focus = null;
+      bus.emit('result', { keepScroll: false });
+      bus.emit('selection');
+      return;
+    }
+    state.remoteLoadError = false;
+    retainHeldRemoteAssets();
+    for (const asset of res.album.assets) state.remoteAssets.set(`immich:${asset.id}`, asset);
+    state.result = {
+      sections: [{
+        kind: 'immich_album',
+        id: res.album.id,
+        title: res.album.albumName,
+        description: '',
+        place: '',
+        path: '',
+      }],
+      items: res.items,
+    };
+    state.index = new Map(res.items.map((it, i) => [it[I.ID], i]));
+    for (const id of [...state.selection]) if (!state.index.has(id)) state.selection.delete(id);
+    if (state.focus !== null && !state.index.has(state.focus)) state.focus = null;
+    state.queryMs = performance.now() - t0;
+    bus.emit('result', { keepScroll });
+    bus.emit('selection');
+    return;
+  }
+  retainHeldRemoteAssets();
+  state.remoteLoadError = false;
   const res = await guard(() => api.query(q));
   if (!res || seq !== querySeq) return;
   state.result = res;
@@ -75,6 +132,10 @@ export async function runQuery({ keepScroll = true } = {}) {
   state.queryMs = performance.now() - t0;
   bus.emit('result', { keepScroll });
   bus.emit('selection');
+}
+
+export function isRemoteAsset(id) {
+  return typeof id === 'string' && id.startsWith('immich:');
 }
 
 export function itemById(id) {

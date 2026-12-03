@@ -11,7 +11,7 @@ Schreibzugriffe und Album-Synchronisation sind nicht Teil des MVP. Sie sind als 
 ### 1.1 Grundprinzipien
 * **Single Source of Truth (Dateien):** Das zentrale NAS-Archiv (inklusive konsolidiertem Bestand bis 2023 und fortlaufenden Jahrgängen) hält alle Originaldateien. Weder Matiso noch Immich erzeugen physische Duplikate für „Best of“-Auswahlen.
 * **Immich External Libraries:** Das NAS-Archiv ist in Immich als *External Library* eingebunden. Immich verwaltet eigene Asset-UUIDs und Metadaten, kennt aber den `originalPath` auf dem NAS.
-* **Immich im MVP nur lesend:** Matiso liest Alben, Asset-Metadaten und bei Bedarf Pfad-Suchergebnisse. Es legt keine Alben an und fügt Assets weder hinzu noch entfernt es diese.
+* **Immich im MVP nur lesend:** Matiso listet Immich-Alben dauerhaft in der normalen Bibliothek und lädt Asset-Metadaten, Thumbnails sowie auf Wunsch Originale. Es legt keine Alben an und fügt Assets weder hinzu noch entfernt es diese.
 * **Event-basierte Best-ofs:** Im MVP bleiben Matiso-Alben lokal. Eine spätere Erweiterung kann sie mit Immich-Alben synchronisieren.
 * **Entkoppeltes Plugin-Interface (Cargo Workspace):** Da Rust über FFI keine stabile ABI garantiert, wird das Plugin-System als modularer Cargo-Workspace umgesetzt (`matiso-plugin-api` als Trait-Crate + `matiso-plugin-immich` als Implementierung). Optional kann später bei Bedarf ein Wasm- oder JSON-RPC-Adapter ergänzt werden.
 
@@ -38,6 +38,8 @@ Schreibzugriffe und Album-Synchronisation sind nicht Teil des MVP. Sie sind als 
 
 ### 2.1 Empfohlene Workspace-Struktur
 
+Die Struktur unten beschreibt ein mögliches späteres Plugin-Zielbild. Der Read-only-MVP ist im bestehenden Tauri-Projekt zunächst direkt als Backend-Modul `src-tauri/src/immich.rs` mit IPC-Befehlen integriert; ein separates Cargo-Workspace oder dynamisches Plugin-Laden ist dafür nicht erforderlich.
+
 ```text
 matiso/
 ├── Cargo.toml                         # Workspace-Definition
@@ -61,7 +63,7 @@ matiso/
 [workspace.dependencies]
 tokio = { version = "1", features = ["full"] }
 async-trait = "0.1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "system-proxy"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 keyring = { version = "3", features = ["windows-native"] }
@@ -205,10 +207,11 @@ Das MVP-Interface enthält absichtlich keine Methode, die Immich-Daten veränder
 ## 4. Settings-Konzept & API-Key-Sicherheit (`keyring`)
 
 ### 4.1 Trennung von Konfiguration und Secrets
-* **Normale Einstellungen (`plugin.immich.settings.json`):**
-  * Speichert `base_url`, `credential_key` (z. B. `"matiso.plugin.immich.api_key"`) und `path_mappings`.
-* **API-Key im Windows Credential Manager (`secrets.rs`):**
-  * Über die Crate `keyring` (mit Feature `windows-native`) wird der API-Key direkt in der Windows-Anmeldeinformationsverwaltung abgelegt und niemals im Klartext in Konfigurationsdateien geschrieben.
+* **Normale Einstellungen:** Speichern Server-URL und optional die manuelle HTTP/HTTPS-Proxy-URL.
+* **API-Key und optionale Proxy-Zugangsdaten im Windows Credential Manager:**
+  * Über die Crate `keyring` (mit Feature `windows-native`) werden Geheimnisse in der Windows-Anmeldeinformationsverwaltung abgelegt und niemals im Klartext in Konfigurationsdateien oder Logs geschrieben.
+* **Proxy-Auswahl:** Ist keine manuelle Proxy-URL eingetragen, verwendet `reqwest` den Windows-Systemproxy. Eine eingetragene manuelle Proxy-URL überschreibt diesen für die Immich-Verbindung. Unterstützt werden HTTP- und HTTPS-Proxys, optional mit Benutzername und Passwort.
+* **TLS-Sicherheit:** Zertifikatsprüfung bleibt aktiv. Abgelaufene oder anderweitig ungültige Zertifikate werden nicht übergangen; das betroffene Zertifikat muss am Immich-Reverse-Proxy oder an einer TLS-inspektierenden Proxy-Infrastruktur erneuert werden.
 
 ```rust
 use keyring::Entry;
@@ -243,12 +246,16 @@ pub fn delete_api_key(credential_key: &str) -> Result<(), PluginError> {
 
 ### 4.2 UI-Aufbau der Plugin-Settings in Matiso (MVP)
 1. **Verbindung:**
+   * Checkbox zum Aktivieren/Deaktivieren der Immich-Integration; bei deaktiviertem Plugin werden keine Immich-Alben in die Bibliothek geladen.
    * Eingabefeld: *Immich Server URL* (z. B. `https://immich.deinedomain.de`)
    * Passwortfeld: *Immich API-Key* (speichert direkt über `save_api_key`)
+   * Optionales Feld für einen manuellen HTTP/HTTPS-Proxy mit optionaler Authentifizierung; ohne manuelle URL wird der Windows-Systemproxy verwendet.
    * Button: **„Verbindung testen“** → ruft `test_connection()` auf und zeigt Status (`Verbunden als <User> (Immich vX.Y.Z)`).
    * Der API-Key wird nur für lesende API-Aufrufe verwendet. Wo die eingesetzte Immich-Version Berechtigungs-Scopes für API-Keys unterstützt, erhält der Key nur die benötigten Leseberechtigungen.
 2. **Immich-Daten ansehen:**
-   * Remote-Alben und deren Asset-Metadaten können geladen und in Matiso angezeigt werden.
+   * Immich-Alben erscheinen nach der einmaligen Einrichtung automatisch als eigener Bereich in der normalen Matiso-Seitenleiste.
+   * Beim Öffnen eines Albums erscheinen die Assets im gewohnten Raster. Thumbnails und Vorschauen werden mit dem API-Key über ein Tauri-URL-Protokoll geladen; der Schlüssel wird weder an den Browser noch in URL-Parameter weitergegeben.
+   * Das Plugin kann in den Einstellungen aktiviert oder deaktiviert werden. Im Viewer bleibt zunächst das Thumbnail sichtbar; nach einer einstellbaren Wartezeit von 0 bis 30 Sekunden wird das Original automatisch nachgeladen. Alternativ kann es manuell angefordert werden. Ein sichtbarer Countdown zeigt, wann der automatische Abruf startet. Das Histogramm erscheint erst mit dem Original. Bearbeitungs- und Schreibaktionen bleiben für Immich-Assets deaktiviert.
    * Im MVP gibt es keine Aktionen zum Erstellen, Ändern oder Löschen von Immich-Alben oder Album-Assets.
 3. **Pfad-Mapping-Tabelle (optional, wenn lokale Zuordnung benötigt wird):**
    * Liste von Regeln mit `Priorität`, `Lokaler Pfad (Windows / UNC)`, `Immich Pfad (Remote)` und `Case-Sensitive`.
@@ -383,8 +390,10 @@ Alle Anfragen über `reqwest::Client` senden. Der Immich-Client implementiert im
 | **Verbindung & User testen** | `GET /api/users/me` | Prüft API-Key und liefert Benutzername/E-Mail. |
 | **Server-Version prüfen** | `GET /api/server/version` | Liefert `{ "major": ..., "minor": ..., "patch": ... }`. |
 | **Alle Alben auflisten** | `GET /api/albums` | Liefert Metadaten aller Alben (`id`, `albumName`, `assetCount`, `updatedAt`). |
-| **Album-Details & Assets laden** | `GET /api/albums/{id}` | Liefert `assets[]` mit `id`, `originalPath`, `originalFileName`. |
-| **Asset über Pfad suchen (optional)** | `POST /api/search/metadata` | Semantisch lesende Suche; Body: `{ "originalPath": "/mnt/nas/fotos/..." }` → liefert `assets.items[]`. Der HTTP-POST darf keine Daten verändern. |
+| **Albumdetails laden** | `GET /api/albums/{id}` | Liefert Album-Metadaten. |
+| **Album-Assets laden** | `POST /api/search/metadata` | Lesende Suche mit `albumIds`, `size` und `page`; liefert `assets.items[]` und ggf. `nextPage`. |
+| **Thumbnail/Vorschau laden** | `GET /api/assets/{id}/thumbnail?size=thumbnail|preview` | Lesender Bildabruf über den Tauri-Proxy; der API-Key bleibt im Rust-Backend. |
+| **Originalbild laden** | `GET /api/assets/{id}/original` | Wird nur nach expliziter Aktion im Viewer angefordert. |
 
 Immich-API-Routen und Antwortformate können sich zwischen Versionen ändern. Vor der Implementierung ist eine unterstützte Immich-Version festzulegen und sind die verwendeten Endpunkte und DTOs gegen deren API-Spezifikation zu verifizieren. Bei inkompatiblen Antworten muss der Client einen sichtbaren Fehler liefern, nicht stillschweigend leere Alben oder Assets zurückgeben.
 
@@ -509,13 +518,15 @@ pub fn compute_bidirectional_delta(
 
 ### Read-only-MVP
 
-- [ ] **Crate `matiso-plugin-api` anlegen** und die Read-only-Traits/DTOs aus Abschnitt 3 definieren.
-- [ ] **Crate `matiso-plugin-immich` anlegen** und `keyring` (Windows Credential Manager) für den API-Key einbinden.
-- [ ] **`ImmichClient` mit `reqwest` bauen:** Verbindungstest, Server-Version, Alben auflisten und Albumdetails laden; Pfadsuche nur bei Bedarf. Keine schreibenden HTTP-Methoden implementieren.
-- [ ] **Read-only API-Key verwenden:** Leseberechtigungen bevorzugen, sofern die konfigurierte Immich-Version Scopes unterstützt; Schlüssel niemals in Klartext-Konfigurationen oder Logs ablegen.
+- [x] **Read-only-Integration im bestehenden Tauri-Backend** als Ausgangspunkt umsetzen; ein separates Workspace bleibt eine mögliche spätere Entkopplung.
+- [x] **`keyring` (Windows Credential Manager) für API-Key und optionale Proxy-Zugangsdaten einbinden.**
+- [x] **`ImmichClient` mit `reqwest` bauen:** Verbindungstest, Server-Version, Alben auflisten und Albumdetails laden. Keine schreibenden HTTP-Methoden implementieren.
+- [x] **Manuellen HTTP/HTTPS-Proxy und Windows-Systemproxy unterstützen**, ohne TLS-Zertifikatsprüfungen zu deaktivieren.
+- [x] **API-Key getrennt von normalen Einstellungen speichern** und HTTPS für Nicht-Loopback-Verbindungen erzwingen.
 - [ ] **API-Version und DTOs festlegen/verifizieren** und Fehler bei ungültigen oder inkompatiblen Antworten sichtbar machen.
 - [ ] **`PathMapper` + Unit-Tests schreiben**, falls lokale Zuordnung benötigt wird: UNC-Pfade (`\\NAS\Fotos\...`), Laufwerksbuchstaben (`Z:\...`) und Linux-Pfade (`/mnt/...`) inkl. Case-Sensitivity testen.
-- [ ] **Settings-View in `matiso-desktop` anbinden:** Server-URL, API-Key-Eingabe, Verbindungstest sowie lesende Anzeige von Alben/Assets; Mapping-Regeln und Mapping-Tester optional.
+- [x] **Settings-View in `matiso-desktop` anbinden:** Server-URL, API-Key, Proxy, Verbindungstest sowie lesende Anzeige von Alben/Assets.
+- [x] **Immich-Alben in die normale Bibliothek integrieren:** Sidebar, Albumraster, authentifizierte Thumbnails und optionales Original-Laden im Viewer.
 - [ ] **Tests sicherstellen**, dass der MVP keine Immich-Schreiboperationen ausführt.
 
 ### Spätere Erweiterung

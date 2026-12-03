@@ -1,21 +1,73 @@
 // Viewer & Bildbearbeitung (Picasa: Doppelklick auf ein Foto).
-import { api, mediaUrl, thumbUrl } from './api.js';
-import { state, bus, I, F, patchItem, itemById } from './state.js';
-import { el, fmtDate, fmtSize, guard, toast, debounce, clamp, starBurst } from './util.js';
+import { api, mediaUrl, photoThumbUrl, immichMediaUrl } from './api.js?v=20261203-1';
+import { state, bus, I, F, patchItem, itemById, isRemoteAsset, setting } from './state.js?v=20261203-1';
+import { el, fmtDate, fmtSize, guard, toast, debounce, clamp, starBurst } from './util.js?v=20261203-1';
 import {
   Renderer, loadBitmap, computeStats, buildParams, parseFilters, formatFilters, FILTER_NAMES, num,
   parseRect64, formatRect64, outputToSource, rgbToHex, hexToRgb, MAX_TILT_DEG,
-} from './gl.js';
-import { confirm, prompt, modal } from './dialogs.js';
+} from './gl.js?v=20261203-2';
+import { confirm, prompt, modal } from './dialogs.js?v=20261203-1';
 
 let root;
 let R = null; // Renderer
+const remoteOriginalCache = new Map();
+const pendingRemoteOriginals = new Map();
+const REMOTE_ORIGINAL_CACHE_LIMIT = 128 * 1024 * 1024;
+let remoteOriginalCacheSize = 0;
 const V = {
   open: false, id: null, ids: [], detail: null, bitmap: null, stats: null,
   filters: [], rotate: 0, undo: [], redo: [], extra: null, mode: 'none',
   view: { zoom: 1, panX: 0, panY: 0 }, loadSeq: 0, dirty: false, faces: false,
+  remoteOriginalLoaded: false, remoteOriginalLoading: false,
 };
 const ui = {};
+let remoteOriginalTimer = null;
+let remoteLoadStatusTimer = null;
+
+function clearRemoteTimers() {
+  clearTimeout(remoteOriginalTimer);
+  clearInterval(remoteLoadStatusTimer);
+  remoteOriginalTimer = null;
+  remoteLoadStatusTimer = null;
+}
+
+async function getRemoteOriginalBlob(assetId) {
+  const cached = remoteOriginalCache.get(assetId);
+  if (cached) {
+    remoteOriginalCache.delete(assetId);
+    remoteOriginalCache.set(assetId, cached);
+    return cached;
+  }
+  const pending = pendingRemoteOriginals.get(assetId);
+  if (pending) return pending;
+
+  const request = (async () => {
+    const response = await fetch(immichMediaUrl(assetId, true));
+    if (!response.ok) {
+      const detail = (await response.text()).trim();
+      throw new Error(detail || `Bild konnte nicht geladen werden (${response.status})`);
+    }
+    const blob = await response.blob();
+    if (blob.size <= REMOTE_ORIGINAL_CACHE_LIMIT) {
+      while (remoteOriginalCacheSize + blob.size > REMOTE_ORIGINAL_CACHE_LIMIT) {
+        const oldestId = remoteOriginalCache.keys().next().value;
+        if (oldestId === undefined) break;
+        const oldest = remoteOriginalCache.get(oldestId);
+        remoteOriginalCache.delete(oldestId);
+        remoteOriginalCacheSize -= oldest.size;
+      }
+      remoteOriginalCache.set(assetId, blob);
+      remoteOriginalCacheSize += blob.size;
+    }
+    return blob;
+  })();
+  pendingRemoteOriginals.set(assetId, request);
+  try {
+    return await request;
+  } finally {
+    if (pendingRemoteOriginals.get(assetId) === request) pendingRemoteOriginals.delete(assetId);
+  }
+}
 
 export const viewerOpen = () => V.open;
 
@@ -47,10 +99,12 @@ export function initViewer() {
   ui.video = el('video', { controls: true, class: 'hidden' });
   ui.overlay = el('div', { class: 'v-overlay' });
   ui.loading = el('div', { class: 'loading hidden' }, 'Wird geladen …');
+  ui.remoteStatus = el('div', { class: 'v-remote-status hidden', role: 'status' });
   ui.caption = el('input', { type: 'text', placeholder: 'Bildunterschrift eingeben!', maxlength: 2000 });
   ui.caption.addEventListener('change', () => saveCaption());
   ui.caption.addEventListener('keydown', (e) => { if (e.key === 'Enter') { ui.caption.blur(); } e.stopPropagation(); });
-  ui.stage = el('div', { class: 'v-stage' }, ui.placeholder, ui.canvas, ui.video, ui.overlay, ui.loading, el('div', { class: 'v-caption' }, ui.caption));
+  ui.captionBox = el('div', { class: 'v-caption' }, ui.caption);
+  ui.stage = el('div', { class: 'v-stage' }, ui.placeholder, ui.canvas, ui.video, ui.overlay, ui.loading, ui.remoteStatus, ui.captionBox);
   const body = el('div', { class: 'v-body' }, ui.panel, ui.stage);
 
   // Unten: Filmstreifen + Werkzeuge
@@ -61,20 +115,25 @@ export function initViewer() {
   ui.facesBtn = el('button', { title: 'Personen anzeigen/markieren', onclick: () => toggleFaces() }, '☺ Personen');
   ui.saveBtn = el('button', { title: 'Bearbeitungen in die Datei schreiben (Original wird in .picasaoriginals gesichert)', onclick: () => saveToFile() }, '💾 Speichern');
   ui.revertBtn = el('button', { title: 'Original aus .picasaoriginals wiederherstellen', onclick: () => revertOriginal() }, '⟲ Original');
+  ui.originalBtn = el('button', { class: 'hidden', title: 'Originalbild von Immich laden', onclick: () => loadRemoteOriginal() }, '⬇ Original laden');
   ui.info = el('div', { class: 'v-info grow' });
-  const tools = el('div', { class: 'v-tools' },
-    el('button', { title: 'Einpassen', onclick: () => { ui.zoom.value = 100; V.view = { zoom: 1, panX: 0, panY: 0 }; redraw(); } }, '⤢'),
-    ui.zoom,
+  ui.localTools = el('div', { class: 'v-local-tools' },
     el('button', { title: 'Links drehen', onclick: () => rotate(-1) }, '↺'),
     el('button', { title: 'Rechts drehen', onclick: () => rotate(1) }, '↻'),
     ui.star,
     el('button', { title: 'Stichwort hinzufügen', onclick: () => addTag() }, '🏷'),
     ui.facesBtn,
-    ui.info,
     ui.saveBtn,
     ui.revertBtn,
     el('button', { title: 'Exportieren', onclick: () => bus.emit('action', 'export', [V.id]) }, '⇪ Exportieren'),
     el('button', { title: 'Im Explorer anzeigen', onclick: () => api.reveal(V.id) }, '📂'),
+  );
+  const tools = el('div', { class: 'v-tools' },
+    el('button', { title: 'Einpassen', onclick: () => { ui.zoom.value = 100; V.view = { zoom: 1, panX: 0, panY: 0 }; redraw(); } }, '⤢'),
+    ui.zoom,
+    ui.originalBtn,
+    ui.info,
+    ui.localTools,
   );
   root.append(top, body, el('div', { class: 'v-bottom' }, ui.strip, tools));
 
@@ -128,11 +187,22 @@ export async function openViewer(id, ids) {
   V.ids = ids && ids.length ? ids : [id];
   V.open = true;
   root.classList.remove('hidden');
-  await load(id);
+  await loadSafe(id);
+}
+
+async function loadSafe(id) {
+  try {
+    await load(id);
+  } catch (e) {
+    console.error(e);
+    ui.loading.classList.remove('hidden');
+    ui.loading.textContent = `Fehler beim Öffnen: ${e?.message || e}`;
+  }
 }
 
 export async function closeViewer() {
   if (!V.open) return;
+  clearRemoteTimers();
   await flushSave();
   V.open = false;
   setMode('none');
@@ -145,10 +215,11 @@ export async function closeViewer() {
 async function step(d) {
   const i = V.ids.indexOf(V.id);
   const n = V.ids[clamp(i + d, 0, V.ids.length - 1)];
-  if (n !== undefined && n !== V.id) await load(n);
+  if (n !== undefined && n !== V.id) await loadSafe(n);
 }
 
 async function load(id) {
+  clearRemoteTimers();
   await flushSave();
   const seq = ++V.loadSeq;
   V.effect = null;
@@ -160,21 +231,86 @@ async function load(id) {
   V.redo = [];
   V.extra = null;
   V.view = { zoom: 1, panX: 0, panY: 0 };
+  ui.video.pause();
+  ui.video.removeAttribute('src');
+  ui.video.classList.add('hidden');
   ui.zoom.value = 100;
   const it = itemById(id);
-  ui.placeholder.src = it ? thumbUrl(id, it[I.KEY]) : '';
+  const remote = isRemoteAsset(id);
+  V.remoteOriginalLoaded = false;
+  V.remoteOriginalLoading = false;
+  ui.remoteStatus.classList.add('hidden');
+  ui.captionBox.classList.toggle('hidden', remote);
+  ui.localTools.classList.toggle('hidden', remote);
+  ui.originalBtn.classList.toggle('hidden', !remote);
+  ui.originalBtn.disabled = false;
+  ui.originalBtn.textContent = '⬇ Original laden';
+  ui.infoBox.classList.toggle('hidden', remote);
+  ui.panel.style.pointerEvents = remote ? 'none' : '';
+  ui.panel.style.opacity = remote ? '.4' : '';
+  if (remote) {
+    const histogram = ui.histCanvas.getContext('2d');
+    histogram.clearRect(0, 0, ui.histCanvas.width, ui.histCanvas.height);
+    ui.camInfo.replaceChildren();
+  }
+  ui.placeholder.src = it ? photoThumbUrl(id, it[I.KEY]) : '';
   ui.placeholder.classList.remove('hidden');
   ui.canvas.classList.add('hidden');
-  ui.loading.classList.remove('hidden');
+  ui.loading.classList.toggle('hidden', remote);
+  ui.loading.textContent = 'Wird geladen …';
+  ui.remoteStatus.classList.add('hidden');
   renderStrip();
-  const d = await guard(() => api.photo(id));
+  let d;
+  if (remote) {
+    const asset = state.remoteAssets.get(id);
+    const parsedDate = asset?.localDateTime ? Date.parse(asset.localDateTime) : NaN;
+    d = {
+      kind: 0,
+      dir: 'Immich',
+      filename: asset?.originalFileName || 'Immich-Foto',
+      taken: Number.isFinite(parsedDate) ? Math.floor(parsedDate / 1000) : 0,
+      width: asset?.width || it?.[I.W] || 0,
+      height: asset?.height || it?.[I.H] || 0,
+      size: 0,
+      tags: [],
+      caption: '',
+      browser_displayable: true,
+      filters: '',
+      rotate: 0,
+      remoteVideo: asset?.type === 'VIDEO' || Boolean(it && (it[I.FLAGS] & F.VIDEO)),
+    };
+  } else {
+    d = await guard(() => api.photo(id));
+  }
   if (!d || seq !== V.loadSeq) return;
   V.detail = d;
   V.filters = parseFilters(d.filters);
   V.rotate = d.rotate;
   ui.caption.value = d.caption || '';
+  ui.captionBox.classList.toggle('hidden', remote);
+  ui.panel.style.pointerEvents = remote ? 'none' : '';
+  ui.panel.style.opacity = remote ? '.4' : '';
+  ui.localTools.classList.toggle('hidden', remote);
+  ui.originalBtn.classList.toggle('hidden', !remote || d.remoteVideo);
+  ui.originalBtn.disabled = false;
   updateChrome();
-  updateCamInfo();
+  if (!remote) updateCamInfo();
+  else {
+    if (d.remoteVideo) {
+      ui.loading.classList.add('hidden');
+      return;
+    }
+    const configuredDelay = Number(setting('immich_original_delay_seconds', '2'));
+    const delaySeconds = Number.isFinite(configuredDelay) && configuredDelay >= 0 && configuredDelay <= 30
+      ? configuredDelay
+      : 2;
+    if (setting('immich_enabled', '1') === '1') scheduleRemoteOriginal(id, seq, delaySeconds);
+    else {
+      ui.loading.classList.add('hidden');
+      ui.originalBtn.textContent = '⬇ Original laden (Auto aus)';
+    }
+    return;
+  }
   if (d.kind === 1) {
     ui.histCanvas.getContext('2d').clearRect(0, 0, ui.histCanvas.width, ui.histCanvas.height);
     ui.loading.classList.add('hidden');
@@ -188,10 +324,11 @@ async function load(id) {
   }
   ui.video.pause();
   ui.video.classList.add('hidden');
-  ui.panel.style.pointerEvents = '';
-  ui.panel.style.opacity = '';
+  ui.panel.style.pointerEvents = remote ? 'none' : '';
+  ui.panel.style.opacity = remote ? '.4' : '';
   try {
-    const bmp = await loadBitmap(mediaUrl(id, !d.browser_displayable), R ? R.maxTex : 8192);
+    const imageUrl = remote ? immichMediaUrl(id.slice('immich:'.length)) : mediaUrl(id, !d.browser_displayable);
+    const bmp = await loadBitmap(imageUrl, R ? R.maxTex : 8192);
     if (seq !== V.loadSeq) { bmp.close(); return; }
     V.bitmap?.close?.();
     V.bitmap = bmp;
@@ -207,6 +344,86 @@ async function load(id) {
   }
 }
 
+function scheduleRemoteOriginal(id, seq, delaySeconds) {
+  clearRemoteTimers();
+  if (remoteOriginalCache.has(id.slice('immich:'.length))) {
+    loadRemoteOriginal(true);
+    return;
+  }
+  const deadline = Date.now() + delaySeconds * 1000;
+  const updateCountdown = () => {
+    if (seq !== V.loadSeq || V.id !== id || !V.open) return;
+    const remaining = Math.max(0, (deadline - Date.now()) / 1000);
+    const countdown = remaining.toFixed(1);
+    ui.originalBtn.textContent = remaining > 0 ? `Auto-Original in ${countdown} s` : 'Original lädt …';
+    ui.remoteStatus.textContent = remaining > 0
+      ? `Immich-Original wird automatisch in ${countdown} s geladen`
+      : 'Immich-Original wird geladen …';
+  };
+  updateCountdown();
+  ui.remoteStatus.classList.remove('hidden');
+  remoteLoadStatusTimer = setInterval(updateCountdown, 100);
+  remoteOriginalTimer = setTimeout(() => {
+    remoteOriginalTimer = null;
+    clearInterval(remoteLoadStatusTimer);
+    remoteLoadStatusTimer = null;
+    if (seq === V.loadSeq && V.id === id && V.open) loadRemoteOriginal(true);
+  }, delaySeconds * 1000);
+}
+
+async function loadRemoteOriginal(automatic = false) {
+  if (!isRemoteAsset(V.id) || V.detail?.remoteVideo || V.remoteOriginalLoaded || V.remoteOriginalLoading || ui.originalBtn.disabled) return;
+  clearTimeout(remoteOriginalTimer);
+  remoteOriginalTimer = null;
+  clearInterval(remoteLoadStatusTimer);
+  remoteLoadStatusTimer = null;
+  const seq = V.loadSeq;
+  const id = V.id;
+  const started = Date.now();
+  V.remoteOriginalLoading = true;
+  ui.originalBtn.disabled = true;
+  ui.originalBtn.textContent = automatic ? 'Auto-Original lädt …' : 'Original lädt …';
+  const updateProgress = () => {
+    if (seq !== V.loadSeq) return;
+    const seconds = Math.floor((Date.now() - started) / 1000);
+    ui.originalBtn.textContent = `Lädt … ${seconds}s`;
+    ui.remoteStatus.textContent = `Immich-Original wird geladen … ${seconds}s`;
+  };
+  updateProgress();
+  ui.remoteStatus.classList.remove('hidden');
+  remoteLoadStatusTimer = setInterval(updateProgress, 1000);
+  try {
+    const blob = await getRemoteOriginalBlob(id.slice('immich:'.length));
+    const bmp = await loadBitmap(blob, R ? R.maxTex : 8192);
+    if (seq !== V.loadSeq || id !== V.id) { bmp.close(); return; }
+    V.bitmap?.close?.();
+    V.bitmap = bmp;
+    V.stats = computeStats(bmp);
+    if (R) R.setImage(bmp);
+    V.remoteOriginalLoaded = true;
+    ui.remoteStatus.classList.add('hidden');
+    ui.infoBox.classList.remove('hidden');
+    ui.originalBtn.textContent = '✓ Original geladen';
+    ui.placeholder.classList.add('hidden');
+    ui.canvas.classList.remove('hidden');
+    updateCamInfo();
+    redraw();
+    renderTab();
+  } catch (e) {
+    const message = `Original konnte nicht geladen werden: ${e.message}`;
+    ui.remoteStatus.textContent = message;
+    toast(message, true, 8000);
+    ui.originalBtn.textContent = '↻ Original erneut laden';
+  } finally {
+    clearInterval(remoteLoadStatusTimer);
+    remoteLoadStatusTimer = null;
+    if (seq === V.loadSeq && id === V.id) {
+      V.remoteOriginalLoading = false;
+      ui.originalBtn.disabled = V.remoteOriginalLoaded;
+    }
+  }
+}
+
 function updateChrome() {
   const d = V.detail;
   if (!d) return;
@@ -215,7 +432,7 @@ function updateChrome() {
   ui.star.classList.toggle('on', d.star);
   const cam = [d.make, d.model].filter(Boolean).join(' ');
   const exp = [d.exposure, d.fnumber ? `f/${d.fnumber.toFixed(1)}` : '', d.iso ? `ISO ${d.iso}` : '', d.focal ? `${Math.round(d.focal)} mm` : ''].filter(Boolean).join(' · ');
-  ui.info.textContent = [fmtDate(d.taken, true), d.width ? `${d.width}×${d.height}` : '', fmtSize(d.size), cam, exp, d.tags.length ? `🏷 ${d.tags.join(', ')}` : ''].filter(Boolean).join('   ·   ');
+  ui.info.textContent = [fmtDate(d.taken, true), d.width ? `${d.width}×${d.height}` : '', d.size ? fmtSize(d.size) : '', cam, exp, d.tags.length ? `🏷 ${d.tags.join(', ')}` : ''].filter(Boolean).join('   ·   ');
   ui.saveBtn.disabled = !/\.(jpe?g|jfif|jpe)$/i.test(d.filename);
   ui.revertBtn.classList.toggle('hidden', !d.has_original_backup);
   ui.facesBtn.classList.toggle('on', V.faces);
@@ -232,8 +449,9 @@ function renderStrip() {
   for (let k = from; k < to; k++) {
     const pid = V.ids[k];
     const it = itemById(pid);
-    const img = el('img', { src: thumbUrl(pid, it ? it[I.KEY] : '0'), class: pid === V.id ? 'cur' : '', loading: 'lazy' });
-    img.addEventListener('click', () => load(pid));
+    const src = photoThumbUrl(pid, it ? it[I.KEY] : '0');
+    const img = el('img', { src, class: pid === V.id ? 'cur' : '', loading: 'lazy' });
+    img.addEventListener('click', () => loadSafe(pid));
     if (pid === V.id) cur = img;
     frag.append(img);
   }
@@ -392,7 +610,7 @@ function resetAll() {
 const scheduleSave = debounce(() => flushSave(), 600);
 
 async function flushSave() {
-  if (!V.dirty || !V.id || !R || !V.bitmap) return;
+  if (isRemoteAsset(V.id) || !V.dirty || !V.id || !R || !V.bitmap) return;
   V.dirty = false;
   const id = V.id;
   const str = formatFilters(V.filters);
@@ -893,6 +1111,7 @@ function startFaceDraw(e) {
 // ---------------------------------------------------------------------------
 
 async function rotate(dir) {
+  if (isRemoteAsset(V.id)) { toast('Immich-Fotos können in Matisio nicht verändert werden.', true); return; }
   const r = await guard(() => api.rotate([V.id], dir));
   if (!r) return;
   V.rotate = (((V.rotate + dir) % 4) + 4) % 4;
@@ -903,6 +1122,7 @@ async function rotate(dir) {
 }
 
 async function toggleStar() {
+  if (isRemoteAsset(V.id)) { toast('Immich-Fotos können in Matisio nicht verändert werden.', true); return; }
   if (!V.detail) return;
   const on = !V.detail.star;
   // Animation sofort zeigen (fühlt sich schneller an), dann speichern
@@ -915,6 +1135,7 @@ async function toggleStar() {
 }
 
 async function addTag() {
+  if (isRemoteAsset(V.id)) { toast('Immich-Fotos können in Matisio nicht verändert werden.', true); return; }
   const t = await prompt('Stichwort hinzufügen', 'Stichwörter (mit Komma trennen)');
   if (!t) return;
   const tags = t.split(',').map((s) => s.trim()).filter(Boolean);
@@ -924,6 +1145,7 @@ async function addTag() {
 }
 
 async function saveCaption() {
+  if (isRemoteAsset(V.id)) return;
   if (!V.detail) return;
   const c = ui.caption.value.trim();
   if (c === (V.detail.caption || '')) return;
@@ -933,6 +1155,7 @@ async function saveCaption() {
 }
 
 async function saveToFile() {
+  if (isRemoteAsset(V.id)) { toast('Immich-Originale können in Matisio nicht überschrieben werden.', true); return; }
   if (!V.filters.length && !V.rotate) { toast('Keine Bearbeitungen zum Speichern'); return; }
   const ok = await confirm('Speichern', 'Die Bearbeitungen werden in die Bilddatei geschrieben. Das Original wird im versteckten Unterordner „.picasaoriginals“ gesichert und kann jederzeit wiederhergestellt werden.', 'Speichern');
   if (!ok) return;
@@ -946,6 +1169,10 @@ async function saveToFile() {
 }
 
 async function revertOriginal() {
+  if (isRemoteAsset(V.id)) {
+    await loadRemoteOriginal();
+    return;
+  }
   const ok = await confirm('Original wiederherstellen', 'Die gespeicherte Version wird durch das gesicherte Original ersetzt.', 'Wiederherstellen');
   if (!ok) return;
   await guard(() => api.revertOriginal(V.id));
@@ -958,6 +1185,17 @@ function onKey(e) {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
   if (document.querySelector('.modal-bg')) return;
   const k = e.key;
+  if (isRemoteAsset(V.id)) {
+    if (k === 'Escape') closeViewer();
+    else if (k === 'ArrowRight' || k === 'PageDown') step(1);
+    else if (k === 'ArrowLeft' || k === 'PageUp') step(-1);
+    else if (k === 'Home') load(V.ids[0]);
+    else if (k === 'End') load(V.ids[V.ids.length - 1]);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
   if (k === 'Escape') {
     if (V.effect) cancelEffect();
     else if (V.mode !== 'none') setMode('none');

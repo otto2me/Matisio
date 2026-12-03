@@ -1,20 +1,20 @@
 // Einstiegspunkt: verdrahtet Module, Menüs, Aktionen und Tastenkürzel.
-import { api, listen, mediaUrl, thumbUrl } from './api.js';
+import { api, listen, mediaUrl, photoThumbUrl } from './api.js?v=20261203-1';
 import {
-  state, bus, I, F, runQuery, loadLibrary, trayIds, setSelection, patchItem, itemById, setting, saveSetting,
-} from './state.js';
-import { el, fmtDate, fmtDateShort, fmtSize, debounce, guard, toast, errMsg, starBurst } from './util.js';
-import { initLightbox, sectionItemIds, focusLightbox, thumbRect } from './lightbox.js';
-import { initLibrary, setView, render as renderLibrary } from './library.js';
-import { initPanels, togglePanel, openTagPanel } from './panels.js';
-import { initViewer, openViewer, viewerOpen } from './viewer.js';
-import { initSlideshow, startSlideshow } from './slideshow.js';
-import { initMenubar } from './menu.js';
+  state, bus, I, F, runQuery, loadLibrary, trayIds, setSelection, patchItem, itemById, setting, saveSetting, isRemoteAsset,
+} from './state.js?v=20261203-1';
+import { el, fmtDate, fmtDateShort, fmtSize, debounce, guard, toast, errMsg, starBurst } from './util.js?v=20261203-1';
+import { initLightbox, sectionItemIds, focusLightbox, thumbRect } from './lightbox.js?v=20261203-1';
+import { initLibrary, setView, render as renderLibrary } from './library.js?v=20261203-1';
+import { initPanels, togglePanel, openTagPanel } from './panels.js?v=20261203-1';
+import { initViewer, openViewer, viewerOpen } from './viewer.js?v=20261203-6';
+import { initSlideshow, startSlideshow } from './slideshow.js?v=20261203-1';
+import { initMenubar } from './menu.js?v=20261203-1';
 import {
   prompt, confirm, showMenu, folderManager, addFolders, propsDialog, exportDialog, progressDialog, optionsDialog,
-  welcomeDialog, aboutDialog, shortcutsDialog, pickAlbum,
-} from './dialogs.js';
-import { Renderer, loadBitmap, computeStats, buildParams, parseFilters } from './gl.js';
+  welcomeDialog, aboutDialog, shortcutsDialog, pickAlbum, immichDialog,
+} from './dialogs.js?v=20261203-1';
+import { Renderer, loadBitmap, computeStats, buildParams, parseFilters } from './gl.js?v=20261203-1';
 
 // ---------------------------------------------------------------------------
 // Aktionen
@@ -24,9 +24,15 @@ function targetIds(ids) {
   return ids && ids.length ? ids : trayIds();
 }
 
+function rejectRemote(ids) {
+  if (!ids.some(isRemoteAsset)) return false;
+  toast('Immich-Fotos sind in Matisio nur lesend verfügbar.', true);
+  return true;
+}
+
 async function doStar(ids, force) {
   ids = targetIds(ids);
-  if (!ids.length) return;
+  if (!ids.length || rejectRemote(ids)) return;
   const on = force ?? !ids.every((id) => (itemById(id)?.[I.FLAGS] ?? 0) & F.STAR);
   if ((await guard(() => api.setStar(ids, on))) === undefined) return;
   ids.forEach((id) => patchItem(id, on ? { setFlag: F.STAR } : { clearFlag: F.STAR }));
@@ -41,7 +47,7 @@ async function doStar(ids, force) {
 
 async function doRotate(ids, dir) {
   ids = targetIds(ids);
-  if (!ids.length) return;
+  if (!ids.length || rejectRemote(ids)) return;
   const r = await guard(() => api.rotate(ids, dir));
   if (!r) return;
   for (const [id, key] of r) patchItem(id, { key, swap: true });
@@ -50,6 +56,7 @@ async function doRotate(ids, dir) {
 async function doAlbumAdd(ids) {
   ids = targetIds(ids);
   if (!ids.length) return toast('Bitte zuerst Fotos auswählen');
+  if (rejectRemote(ids)) return;
   const r = await pickAlbum(state.lib.albums);
   if (!r) return;
   let id = r.id;
@@ -62,7 +69,7 @@ async function doAlbumAdd(ids) {
 
 async function doDelete(ids) {
   ids = targetIds(ids);
-  if (!ids.length) return;
+  if (!ids.length || rejectRemote(ids)) return;
   const ok = await confirm('In den Papierkorb verschieben', `${ids.length} ${ids.length === 1 ? 'Datei wird' : 'Dateien werden'} von der Festplatte in den Papierkorb verschoben.`, 'Löschen');
   if (!ok) return;
   await guard(() => api.deletePhotos(ids));
@@ -71,6 +78,7 @@ async function doDelete(ids) {
 }
 
 async function doRename(id) {
+  if (isRemoteAsset(id)) return rejectRemote([id]);
   const d = await guard(() => api.photo(id));
   if (!d) return;
   const n = await prompt('Umbenennen', 'Neuer Dateiname', d.filename);
@@ -81,6 +89,7 @@ async function doRename(id) {
 async function doExport(ids) {
   ids = targetIds(ids);
   if (!ids.length) return toast('Bitte zuerst Fotos auswählen');
+  if (rejectRemote(ids)) return;
   const opts = await exportDialog(ids.length);
   if (!opts) return;
   const prog = progressDialog('Exportieren');
@@ -127,6 +136,10 @@ function doOpen(id) {
 
 function doSlideshow(ids) {
   let list = ids;
+  if ((list && list.some(isRemoteAsset)) || (!list && state.view.view === 'immich_album')) {
+    toast('Immich-Diashows sind noch nicht verfügbar.', true);
+    return;
+  }
   let start = 0;
   if (!list || !list.length) {
     const sel = trayIds();
@@ -158,6 +171,7 @@ async function doEditSection(sec) {
 }
 
 async function newAlbum(ids = []) {
+  if (rejectRemote(ids)) return;
   const r = await propsDialog('Neues Album', {});
   if (!r || !r.name) return;
   const id = await guard(() => api.createAlbum(r.name, r.description, r.place));
@@ -167,7 +181,7 @@ async function newAlbum(ids = []) {
 
 async function hideToggle(ids) {
   ids = targetIds(ids);
-  if (!ids.length) return;
+  if (!ids.length || rejectRemote(ids)) return;
   const on = !ids.every((id) => (itemById(id)?.[I.FLAGS] ?? 0) & F.HIDDEN);
   await guard(() => api.setHidden(ids, on));
   refreshSoon();
@@ -178,9 +192,9 @@ const actions = {
   rotr: (ids) => doRotate(ids, 1),
   star: (ids) => doStar(ids),
   'star-on': (ids) => doStar(ids, true),
-  tags: () => openTagPanel(),
+  tags: () => rejectRemote(targetIds()) || openTagPanel(),
   album: (ids) => doAlbumAdd(ids),
-  reveal: (ids) => { const id = targetIds(ids)[0]; if (id !== undefined) api.reveal(id); },
+  reveal: (ids) => { const targets = targetIds(ids); if (rejectRemote(targets)) return; const id = targets[0]; if (id !== undefined) api.reveal(id); },
   slideshow: (ids) => doSlideshow(ids),
   export: (ids) => doExport(ids),
   edit: () => doOpen(),
@@ -199,7 +213,7 @@ function renderTray() {
   for (const id of ids.slice(0, 14)) {
     const it = itemById(id);
     if (!it) continue;
-    frag.append(el('img', { src: thumbUrl(id, it[I.KEY]), class: state.held.has(id) ? 'held' : '', title: 'Doppelklick: öffnen', ondblclick: () => doOpen(id) }));
+    frag.append(el('img', { src: photoThumbUrl(id, it[I.KEY]), class: state.held.has(id) ? 'held' : '', title: 'Doppelklick: öffnen', ondblclick: () => doOpen(id) }));
   }
   box.replaceChildren(frag);
   const n = ids.length;
@@ -226,8 +240,14 @@ function renderStatus() {
 // Kontextmenüs
 // ---------------------------------------------------------------------------
 
-bus.on('cell-context', ({ x, y }) => {
+bus.on('cell-context', ({ x, y, id }) => {
   const ids = [...state.selection];
+  if (isRemoteAsset(id)) {
+    showMenu(x, y, [
+      { label: 'Ansehen', key: 'Eingabe', action: () => doOpen(id) },
+    ]);
+    return;
+  }
   const one = ids.length === 1;
   const albumView = state.view.view === 'album';
   showMenu(x, y, [
@@ -296,6 +316,7 @@ bus.on('person-context', ({ x, y, person }) => {
 });
 
 bus.on('album-drop', async ({ album, ids }) => {
+  if (rejectRemote(ids)) return;
   await guard(() => api.albumAdd(album.id, ids));
   toast(`${ids.length} zu „${album.name}“ hinzugefügt`);
   await loadLibrary();
@@ -320,13 +341,19 @@ bus.on('viewer-closed', (id) => {
   if (id !== null && state.index.has(id)) setSelection([id], { anchor: id, focus: id });
   focusLightbox();
 });
+bus.on('immich-refresh', () => loadImmichAlbums());
 bus.on('selection', renderTray);
 bus.on('items-patched', renderTray);
 bus.on('result', renderStatus);
 
 const hoverCache = new Map();
 bus.on('cell-hover', async (cell) => {
-  const id = Number(cell.dataset.id);
+  const id = cell.dataset.id;
+  if (isRemoteAsset(id)) {
+    const asset = state.remoteAssets.get(id);
+    if (asset) cell.title = asset.originalFileName || 'Immich-Foto';
+    return;
+  }
   let t = hoverCache.get(id);
   if (!t) {
     const d = await api.photo(id).catch(() => null);
@@ -341,7 +368,11 @@ bus.on('cell-hover', async (cell) => {
 bus.on('empty-lightbox', async (box) => {
   const roots = await api.getRoots().catch(() => []);
   box.replaceChildren();
-  if (!roots.length) {
+  if (state.remoteLoadError) {
+    box.append(el('div', {}, 'Das Immich-Album konnte nicht geladen werden. Bitte Verbindung prüfen und erneut aktualisieren.'));
+  } else if (state.view.view === 'immich_album') {
+    box.append(el('div', {}, 'Dieses Immich-Album enthält keine Fotos.'));
+  } else if (!roots.length) {
     box.append(
       el('div', { style: { fontSize: '22px', fontFamily: 'Georgia', color: '#634b45' } }, 'Willkommen bei Matisio'),
       el('div', {}, 'Füge Ordner mit deinen Fotos hinzu, um zu beginnen.'),
@@ -503,6 +534,7 @@ function menus() {
       { label: 'Ordner-Manager …', action: () => folderManager() },
       { label: 'Alle Ordner neu durchsuchen', action: () => { api.rescan(); toast('Suche läuft …'); } },
       '-',
+      { label: 'Immich (nur lesend) …', action: async () => { await immichDialog(); await loadImmichAlbums(); } },
       { label: 'Optionen …', action: () => openOptions() },
     ] },
     { label: 'Hilfe', items: () => [
@@ -534,6 +566,13 @@ function onKey(e) {
   const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName);
   const k = e.key.toLowerCase();
   const c = e.ctrlKey || e.metaKey;
+  if (state.view.view === 'immich_album' &&
+      ((c && ['t', 'k', 'n'].includes(k)) || (e.altKey && k === 'enter') || (!c && /^[0-9]$/.test(k)))) {
+    toast('Immich-Fotos sind in Matisio nur lesend verfügbar.', true);
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
   let handled = true;
   if (c && k === 'f') document.getElementById('search').focus();
   else if (inInput) handled = false;
@@ -591,6 +630,23 @@ async function initEvents() {
   await listen('photos-changed', () => { bus.emit('photos-changed'); refreshSoon(); });
 }
 
+async function loadImmichAlbums() {
+  const config = await guard(() => api.immichConfigStatus());
+  if (!config) return;
+  state.immichConfig = config;
+  const enabled = setting('immich_enabled', config.api_key_configured ? '1' : '0') === '1';
+  if (!enabled || !config.api_key_configured || !config.base_url) {
+    state.immichAlbums = [];
+    renderLibrary();
+    if (state.view.view === 'immich_album') setView('folders');
+    return;
+  }
+  const albums = await guard(() => api.immichListAlbums(config.base_url));
+  if (!albums) return;
+  state.immichAlbums = albums;
+  renderLibrary();
+}
+
 // ---------------------------------------------------------------------------
 // Start
 // ---------------------------------------------------------------------------
@@ -614,6 +670,7 @@ async function main() {
   document.addEventListener('contextmenu', (e) => { if (!e.target.closest('input,textarea')) e.preventDefault(); });
 
   await loadLibrary();
+  await loadImmichAlbums();
   await runQuery({ keepScroll: false });
   renderTray();
   focusLightbox();

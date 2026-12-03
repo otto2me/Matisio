@@ -1,6 +1,7 @@
 // Dialoge und Kontextmenüs.
-import { api, pickFolders } from './api.js';
-import { el, fmtSize, guard, toast } from './util.js';
+import { api, pickFolders } from './api.js?v=20261203-1';
+import { el, fmtSize, guard, toast } from './util.js?v=20261203-1';
+import { state, saveSetting, setting } from './state.js?v=20261203-1';
 
 const overlay = () => document.getElementById('overlay-root');
 
@@ -249,6 +250,252 @@ export async function optionsDialog(settings) {
     { label: 'OK', primary: true, onclick: () => ({ write_to_files: wf.checked ? '1' : '0', photo_sort: ps.value }) },
   ]);
   return r || null;
+}
+
+export async function immichDialog() {
+  let configured = false;
+  let savedBaseUrl = '';
+  let savedProxyUrl = '';
+  let proxyAuthConfigured = false;
+  let initialStatus = '';
+  try {
+    const config = await api.immichConfigStatus();
+    configured = config.api_key_configured;
+    savedBaseUrl = config.base_url;
+    savedProxyUrl = config.proxy_url;
+    proxyAuthConfigured = config.proxy_auth_configured;
+    initialStatus = configured ? 'API-Key ist sicher im Windows Credential Manager gespeichert.' : 'Noch kein API-Key hinterlegt.';
+  } catch (err) {
+    initialStatus = `Immich-Konfiguration konnte nicht gelesen werden: ${err}`;
+  }
+
+  const baseUrl = el('input', {
+    type: 'text',
+    value: savedBaseUrl,
+    placeholder: 'https://immich.example.org',
+    autocomplete: 'url',
+  });
+  const apiKey = el('input', {
+    type: 'password',
+    placeholder: configured ? 'Leer lassen, um den gespeicherten Key zu behalten' : 'Immich API-Key',
+    autocomplete: 'new-password',
+  });
+  const proxyUrl = el('input', {
+    type: 'text',
+    value: savedProxyUrl,
+    placeholder: 'Leer lassen: Windows-Systemproxy verwenden',
+    autocomplete: 'url',
+  });
+  const proxyAuth = el('input', { type: 'checkbox', checked: proxyAuthConfigured });
+  const proxyUsername = el('input', {
+    type: 'text',
+    placeholder: proxyAuthConfigured ? 'Gespeichert – leer lassen zum Beibehalten' : 'Benutzername',
+    autocomplete: 'username',
+  });
+  const proxyPassword = el('input', {
+    type: 'password',
+    placeholder: proxyAuthConfigured ? 'Gespeichert – leer lassen zum Beibehalten' : 'Passwort',
+    autocomplete: 'current-password',
+  });
+  const enabled = el('input', {
+    type: 'checkbox',
+    checked: setting('immich_enabled', configured ? '1' : '0') === '1',
+    disabled: !configured,
+  });
+  const originalDelay = el('input', {
+    type: 'number',
+    min: 0,
+    max: 30,
+    step: 0.5,
+    value: setting('immich_original_delay_seconds', '2'),
+    disabled: !enabled.checked,
+  });
+  const delayLabel = el('label', {}, 'Original automatisch laden nach (Sekunden; 0 = sofort)');
+  const updateEnabledControls = () => {
+    originalDelay.disabled = !enabled.checked;
+    if (!enabled.checked) {
+      state.immichAlbums = [];
+    }
+  };
+  enabled.addEventListener('change', async () => {
+    updateEnabledControls();
+    try {
+      await saveSetting('immich_enabled', enabled.checked ? '1' : '0');
+      showStatus(enabled.checked ? 'Immich-Plugin aktiviert.' : 'Immich-Plugin deaktiviert.');
+    } catch (err) {
+      showError(`Plugin-Einstellung konnte nicht gespeichert werden: ${err}`);
+    }
+  });
+  originalDelay.addEventListener('change', async () => {
+    const delay = Number(originalDelay.value);
+    if (!Number.isFinite(delay) || delay < 0 || delay > 30) {
+      showError('Die Wartezeit muss zwischen 0 und 30 Sekunden liegen.');
+      return;
+    }
+    try {
+      await saveSetting('immich_original_delay_seconds', String(delay));
+      showStatus(`Original wird nach ${delay} Sekunden automatisch geladen.`);
+    } catch (err) {
+      showError(`Wartezeit konnte nicht gespeichert werden: ${err}`);
+    }
+  });
+  if (Number(originalDelay.value) < 0 || Number(originalDelay.value) > 30) originalDelay.value = '2';
+  const status = el('div', { class: 'hint', role: 'status' }, initialStatus);
+  const albums = el('div', { style: { maxHeight: '180px', overflowY: 'auto', marginTop: '10px' } });
+  const details = el('div', { style: { maxHeight: '180px', overflowY: 'auto', marginTop: '8px' } });
+
+  const showError = (err) => {
+    status.textContent = String(err);
+    status.style.color = '#a22';
+  };
+  const showStatus = (text) => {
+    status.textContent = text;
+    status.style.color = '';
+  };
+  const storeConfig = async () => {
+    const url = baseUrl.value.trim();
+    if (!url) {
+      showError('Bitte eine Immich-Server-URL eingeben.');
+      return null;
+    }
+    const delay = Number(originalDelay.value);
+    if (!Number.isFinite(delay) || delay < 0 || delay > 30) {
+      showError('Die Wartezeit muss zwischen 0 und 30 Sekunden liegen.');
+      return null;
+    }
+    try {
+      const key = apiKey.value.trim();
+      if (key) {
+        await api.immichSaveApiKey(key);
+        apiKey.value = '';
+        configured = true;
+        apiKey.placeholder = 'Leer lassen, um den gespeicherten Key zu behalten';
+      }
+      await api.immichSaveProxyConfig(
+        proxyUrl.value.trim(),
+        proxyUsername.value,
+        proxyPassword.value,
+        proxyAuth.checked,
+      );
+      proxyUsername.value = '';
+      proxyPassword.value = '';
+      proxyAuthConfigured = proxyAuth.checked;
+      proxyUsername.placeholder = proxyAuthConfigured ? 'Gespeichert – leer lassen zum Beibehalten' : 'Benutzername';
+      proxyPassword.placeholder = proxyAuthConfigured ? 'Gespeichert – leer lassen zum Beibehalten' : 'Passwort';
+      await api.setSetting('immich_base_url', url);
+      enabled.disabled = !configured;
+      if (!configured) {
+        enabled.checked = false;
+        updateEnabledControls();
+      }
+      await saveSetting('immich_enabled', enabled.checked ? '1' : '0');
+      await saveSetting('immich_original_delay_seconds', String(delay));
+      updateEnabledControls();
+      showStatus(configured ? 'Einstellungen gespeichert. API-Key liegt im Windows Credential Manager.' : 'Server-URL gespeichert. Bitte einen API-Key hinterlegen.');
+      return url;
+    } catch (err) {
+      showError(`Speichern fehlgeschlagen: ${err}`);
+      return null;
+    }
+  };
+  const loadAlbums = async () => {
+    const url = await storeConfig();
+    if (!url) return;
+    albums.replaceChildren();
+    details.replaceChildren();
+    try {
+      const list = await api.immichListAlbums(url);
+      if (!list.length) {
+        albums.append(el('div', { class: 'hint' }, 'Keine Immich-Alben gefunden.'));
+      }
+      for (const album of list) {
+        const button = el('button', {
+          style: { display: 'block', width: '100%', textAlign: 'left', marginTop: '4px' },
+          onclick: async () => {
+            details.textContent = 'Album-Assets werden geladen …';
+            try {
+              const full = await api.immichGetAlbum(url, album.id);
+              details.replaceChildren(
+                el('div', {}, el('b', {}, full.albumName)),
+                el('div', { class: 'hint' }, `${full.assets.length} Assets`),
+                ...full.assets.map((asset) => el('div', {
+                  class: 'hint',
+                  style: { overflowWrap: 'anywhere' },
+                }, asset.originalPath || asset.originalFileName || asset.id)),
+              );
+            } catch (err) {
+              details.textContent = `Album konnte nicht geladen werden: ${err}`;
+            }
+          },
+        }, `${album.albumName} (${album.assetCount})`);
+        albums.append(button);
+      }
+      showStatus(`${list.length} Immich-Alben geladen.`);
+    } catch (err) {
+      showError(`Alben konnten nicht geladen werden: ${err}`);
+    }
+  };
+
+  const body = el('div', { style: { width: '620px' } },
+    el('div', { class: 'hint', style: { marginTop: 0 } }, 'Matiso liest Immich-Alben und Asset-Metadaten. Es werden keine Änderungen an Immich vorgenommen. Verwende HTTPS und einen API-Key mit Leseberechtigungen.'),
+    el('label', {}, 'Immich-Server-URL'),
+    baseUrl,
+    el('label', {}, 'API-Key'),
+    apiKey,
+    el('label', {}, 'Manueller HTTP/HTTPS-Proxy (optional)'),
+    proxyUrl,
+    el('label', { class: 'check' }, proxyAuth, 'Proxy benötigt Benutzername und Passwort'),
+    proxyUsername,
+    proxyPassword,
+    el('div', { class: 'hint' }, 'Proxy-URL leer lassen, damit Matiso den Windows-Systemproxy wie dein Browser verwendet. Für einen manuellen Proxy z. B. http://proxy:8080 eintragen. Proxy-Zugangsdaten werden im Windows Credential Manager gespeichert.'),
+    el('label', { class: 'check' }, enabled, 'Immich-Plugin aktivieren und Alben in der Bibliothek anzeigen'),
+    delayLabel,
+    originalDelay,
+    status,
+    el('div', { style: { marginTop: '12px', fontWeight: '600' } }, 'Alben'),
+    albums,
+    details,
+  );
+  await modal('Immich (nur lesend)', body, [
+    { label: 'Schließen', value: null },
+    {
+      label: 'API-Key entfernen',
+      onclick: async () => {
+        try {
+          await api.immichDeleteApiKey();
+          configured = false;
+          enabled.checked = false;
+          enabled.disabled = true;
+          updateEnabledControls();
+          await saveSetting('immich_enabled', '0');
+          apiKey.placeholder = 'Immich API-Key';
+          showStatus('API-Key aus dem Windows Credential Manager entfernt.');
+        } catch (err) {
+          showError(`API-Key konnte nicht entfernt werden: ${err}`);
+        }
+        return false;
+      },
+    },
+    {
+      label: 'Alben laden',
+      onclick: async () => { await loadAlbums(); return false; },
+    },
+    {
+      label: 'Verbindung testen',
+      primary: true,
+      onclick: async () => {
+        const url = await storeConfig();
+        if (!url) return false;
+        try {
+          const result = await api.immichTestConnection(url);
+          showStatus(`Verbunden als ${result.connected_user} (Immich v${result.server_version}).`);
+        } catch (err) {
+          showError(`Verbindung fehlgeschlagen: ${err}`);
+        }
+        return false;
+      },
+    },
+  ]);
 }
 
 // ---------------------------------------------------------------------------

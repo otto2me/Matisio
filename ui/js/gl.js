@@ -543,10 +543,18 @@ export class Renderer {
 }
 
 /** Lädt ein Bild (Original oder Vorschau) EXIF-korrekt ausgerichtet als ImageBitmap. */
-export async function loadBitmap(url, maxTex = 8192) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`Bild konnte nicht geladen werden (${r.status})`);
-  const blob = await r.blob();
+export async function loadBitmap(source, maxTex = 8192) {
+  let blob;
+  if (source instanceof Blob) {
+    blob = source;
+  } else {
+    const r = await fetch(source);
+    if (!r.ok) {
+      const detail = (await r.text()).trim();
+      throw new Error(detail || `Bild konnte nicht geladen werden (${r.status})`);
+    }
+    blob = await r.blob();
+  }
   let bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
   if (Math.max(bmp.width, bmp.height) > maxTex) {
     const f = maxTex / Math.max(bmp.width, bmp.height);

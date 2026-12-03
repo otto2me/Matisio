@@ -10,9 +10,17 @@ const isWin = navigator.userAgent.includes('Windows');
 const base = (scheme) => (isWin ? `http://${scheme}.localhost/` : `${scheme}://localhost/`);
 const THUMB = base('thumb');
 const MEDIA = base('media');
+const IMMICH_THUMB = base('immichthumb');
+const IMMICH_MEDIA = base('immichmedia');
 
 export const thumbUrl = (id, key) => `${THUMB}${id}/${key || '0'}`;
 export const mediaUrl = (id, preview = false) => `${MEDIA}${id}${preview ? '?preview=1' : ''}`;
+export const immichThumbUrl = (id) => `${IMMICH_THUMB}${encodeURIComponent(id)}`;
+export const immichMediaUrl = (id, original = false) =>
+  `${IMMICH_MEDIA}${encodeURIComponent(id)}${original ? '?original=1' : ''}`;
+export const photoThumbUrl = (id, key) => typeof id === 'string' && id.startsWith('immich:')
+  ? immichThumbUrl(key || id.slice('immich:'.length))
+  : thumbUrl(id, key);
 
 /** Binärdaten + Parameter (als Header) an einen Befehl senden. */
 export function invokeRaw(cmd, bytes, params) {
@@ -57,6 +65,15 @@ export const api = {
   renamePhoto: (id, name) => invoke('rename_photo', { id, name }),
   settings: () => invoke('get_settings'),
   setSetting: (key, value) => invoke('set_setting', { key, value: String(value) }),
+  immichConfigStatus: () => invoke('immich_config_status'),
+  immichSaveProxyConfig: (proxyUrl, username, password, authEnabled) => invoke('immich_save_proxy_config', {
+    proxyUrl, username, password, authEnabled,
+  }),
+  immichSaveApiKey: (apiKey) => invoke('immich_save_api_key', { apiKey }),
+  immichDeleteApiKey: () => invoke('immich_delete_api_key'),
+  immichTestConnection: (baseUrl) => invoke('immich_test_connection', { baseUrl }),
+  immichListAlbums: (baseUrl) => invoke('immich_list_albums', { baseUrl }),
+  immichGetAlbum: (baseUrl, albumId) => invoke('immich_get_album', { baseUrl, albumId }),
   cacheInfo: () => invoke('cache_info'),
   clearCache: () => invoke('clear_cache'),
   legacyInfo: () => invoke('legacy_picasa_info'),

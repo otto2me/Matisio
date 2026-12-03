@@ -1,8 +1,8 @@
 // Rechte Seitenleisten: Stichwörter (Strg+T) und Eigenschaften (Alt+Eingabe).
-import { api } from './api.js';
-import { state, bus, trayIds, setting, saveSetting, loadLibrary } from './state.js';
-import { el, fmtDate, fmtSize, debounce, guard } from './util.js';
-import { prompt } from './dialogs.js';
+import { api } from './api.js?v=20261203-1';
+import { state, bus, trayIds, setting, saveSetting, loadLibrary } from './state.js?v=20261203-1';
+import { el, fmtDate, fmtSize, debounce, guard } from './util.js?v=20261203-1';
+import { prompt } from './dialogs.js?v=20261203-1';
 
 let root;
 let current = null; // 'tags' | 'props' | null

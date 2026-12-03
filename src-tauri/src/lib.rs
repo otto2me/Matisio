@@ -2,6 +2,7 @@
 
 mod commands;
 mod db;
+mod immich;
 mod media;
 mod metadata;
 mod picasa_ini;
@@ -33,6 +34,11 @@ fn not_found() -> Response<Vec<u8>> {
 /// Erstes Pfadsegment als Foto-ID (`/123/...`).
 fn id_from_path(p: &str) -> Option<i64> {
     p.trim_start_matches('/').split('/').next()?.parse().ok()
+}
+
+fn string_id_from_path(p: &str) -> Option<String> {
+    let id = p.trim_start_matches('/').split('/').next()?;
+    (!id.is_empty()).then(|| id.to_string())
 }
 
 #[cfg(target_os = "windows")]
@@ -175,6 +181,49 @@ pub fn run() {
                 );
             });
         })
+        // immichthumb://localhost/<asset-id> → Immich-Thumbnail mit API-Key
+        .register_asynchronous_uri_scheme_protocol("immichthumb", |ctx, req, responder| {
+            let app = ctx.app_handle().clone();
+            let path = req.uri().path().to_string();
+            tauri::async_runtime::spawn(async move {
+                let Some(id) = string_id_from_path(&path) else {
+                    return responder.respond(not_found());
+                };
+                let db = app.state::<AppState>().db.clone();
+                match immich::fetch_image(db, id, false, false).await {
+                    Ok((mime, bytes)) => responder.respond(respond_bytes(StatusCode::OK, &mime, bytes, true)),
+                    Err(error) => responder.respond(respond_bytes(
+                        StatusCode::BAD_GATEWAY,
+                        "text/plain",
+                        error.into_bytes(),
+                        false,
+                    )),
+                }
+            });
+        })
+        // immichmedia://localhost/<asset-id>?original=1 → Originalbild mit API-Key
+        .register_asynchronous_uri_scheme_protocol("immichmedia", |ctx, req, responder| {
+            let app = ctx.app_handle().clone();
+            let path = req.uri().path().to_string();
+            let original = req.uri().query().is_some_and(|query| {
+                query.split('&').any(|part| part == "original=1")
+            });
+            tauri::async_runtime::spawn(async move {
+                let Some(id) = string_id_from_path(&path) else {
+                    return responder.respond(not_found());
+                };
+                let db = app.state::<AppState>().db.clone();
+                match immich::fetch_image(db, id, original, !original).await {
+                    Ok((mime, bytes)) => responder.respond(respond_bytes(StatusCode::OK, &mime, bytes, false)),
+                    Err(error) => responder.respond(respond_bytes(
+                        StatusCode::BAD_GATEWAY,
+                        "text/plain",
+                        error.into_bytes(),
+                        false,
+                    )),
+                }
+            });
+        })
         // media://localhost/<id>[?preview]  →  Originaldatei bzw. große Vorschau für Nicht-Browser-Formate
         .register_asynchronous_uri_scheme_protocol("media", |ctx, req, responder| {
             let app = ctx.app_handle().clone();
@@ -246,6 +295,13 @@ pub fn run() {
             commands::clear_cache,
             commands::legacy_picasa_info,
             commands::import_legacy,
+            immich::immich_config_status,
+            immich::immich_save_proxy_config,
+            immich::immich_save_api_key,
+            immich::immich_delete_api_key,
+            immich::immich_test_connection,
+            immich::immich_list_albums,
+            immich::immich_get_album,
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Starten von Matisio");

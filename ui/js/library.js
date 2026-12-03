@@ -1,7 +1,7 @@
 // Linke Bibliotheksliste: Sammlungen, Alben, Personen, Stichwörter, Ordner.
-import { state, bus, runQuery } from './state.js';
-import { el, yearOf } from './util.js';
-import { scrollToSection } from './lightbox.js';
+import { state, bus, runQuery } from './state.js?v=20261203-1';
+import { el, yearOf } from './util.js?v=20261203-1';
+import { scrollToSection } from './lightbox.js?v=20261203-1';
 
 let root;
 const collapsed = new Set(['tags']);
@@ -215,6 +215,30 @@ export function render() {
         onclick: () => setView('album', { id: a.id }),
         oncontext: (e) => bus.emit('album-context', { x: e.clientX, y: e.clientY, album: a }),
         drop: (ids) => bus.emit('album-drop', { album: a, ids }),
+      }));
+    }
+  }
+
+  c = cat('immich', 'Immich-Alben', [
+    el('button', { title: 'Immich-Alben aktualisieren', onclick: () => bus.emit('immich-refresh') }, '↻'),
+  ]);
+  frag.append(c.h);
+  if (c.open) {
+    if (state.immichConfig?.api_key_configured &&
+        state.settings.immich_enabled === '0') {
+      frag.append(el('div', { class: 'lib-year' }, 'Immich-Plugin deaktiviert'));
+    } else if (!state.immichConfig?.api_key_configured) {
+      frag.append(el('div', { class: 'lib-year' }, 'Immich unter Tools einrichten'));
+    } else if (!state.immichAlbums.length) {
+      frag.append(el('div', { class: 'lib-year' }, 'Keine Immich-Alben gefunden'));
+    }
+    for (const album of state.immichAlbums) {
+      frag.append(item({
+        icon: '☁',
+        name: album.albumName,
+        count: album.assetCount,
+        sel: v.view === 'immich_album' && v.id === album.id,
+        onclick: () => setView('immich_album', { id: album.id }),
       }));
     }
   }

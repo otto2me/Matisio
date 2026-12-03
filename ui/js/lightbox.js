@@ -1,8 +1,8 @@
 // Lightbox: virtualisiertes Thumbnail-Raster mit Ordner-Abschnitten (wie Picasa).
 // Es existieren nur DOM-Knoten für sichtbare Thumbnails → auch 100.000 Fotos scrollen flüssig.
-import { thumbUrl } from './api.js';
-import { state, bus, I, F, setSelection } from './state.js';
-import { el, fmtDate, clamp } from './util.js';
+import { photoThumbUrl } from './api.js?v=20261203-1';
+import { state, bus, I, F, setSelection, isRemoteAsset } from './state.js?v=20261203-1';
+import { el, fmtDate, clamp } from './util.js?v=20261203-1';
 
 const GUTTER = 24;
 const GX = 12;
@@ -218,11 +218,28 @@ function makeCell(idx) {
   const img = el('img', { draggable: 'false', decoding: 'async', alt: '' });
   img.onerror = () => {
     img.classList.add('err');
-    img.replaceWith(el('div', { class: 'ph' }, it[I.FLAGS] & F.VIDEO ? '🎞 Video' : '⚠ Keine Vorschau'));
+    const placeholder = el('div', {
+      class: 'ph',
+      title: isRemoteAsset(id) ? 'Immich-Vorschau konnte nicht geladen werden; Fehlerdetails werden abgerufen.' : '',
+    }, it[I.FLAGS] & F.VIDEO ? '🎞 Video' : '⚠ Keine Vorschau');
+    img.replaceWith(placeholder);
+    if (isRemoteAsset(id)) {
+      fetch(photoThumbUrl(id, it[I.KEY]))
+        .then(async (response) => {
+          const detail = response.ok ? '' : (await response.text()).trim();
+          if (!placeholder.isConnected) return;
+          placeholder.title = detail || (response.ok
+            ? 'Immich lieferte ein Bild, das nicht angezeigt werden konnte.'
+            : `Immich-Vorschau fehlgeschlagen (HTTP ${response.status}).`);
+        })
+        .catch((error) => {
+          if (placeholder.isConnected) placeholder.title = `Immich-Vorschau fehlgeschlagen: ${error.message}`;
+        });
+    }
   };
-  img.src = thumbUrl(id, it[I.KEY]);
+  img.src = photoThumbUrl(id, it[I.KEY]);
   const fr = el('div', { class: 'fr', style: { width: `${fw}px`, height: `${fh}px` } }, img);
-  const cell = el('div', { class: 'cell', 'data-id': id, draggable: 'true' }, fr);
+  const cell = el('div', { class: 'cell', 'data-id': id, draggable: !isRemoteAsset(id) }, fr);
   cell.style.left = `${r.x}px`;
   cell.style.top = `${r.y}px`;
   cell.style.width = `${r.w}px`;
@@ -255,7 +272,7 @@ function refreshNode(id) {
   if (!n || idx === undefined) return;
   const it = state.result.items[idx];
   const img = n.querySelector('img');
-  const url = thumbUrl(id, it[I.KEY]);
+  const url = photoThumbUrl(id, it[I.KEY]);
   const [fw, fh] = frameSize(it);
   const fr = n.querySelector('.fr');
   fr.style.width = `${fw}px`;
@@ -406,7 +423,7 @@ function installMouse() {
     const cell = e.target.closest('.cell');
     root.focus({ preventScroll: true });
     if (cell) {
-      const id = Number(cell.dataset.id);
+      const id = cell.dataset.id;
       if (!e.shiftKey && !e.ctrlKey && state.selection.has(id)) {
         pendingSingle = id; // erst beim Loslassen auf ein Foto reduzieren (Drag mehrerer Fotos)
       } else clickSelect(id, e);
@@ -452,19 +469,19 @@ function installMouse() {
     }
     if (pendingSingle !== null) {
       const cell = e.target.closest?.('.cell');
-      if (cell && Number(cell.dataset.id) === pendingSingle) setSelection([pendingSingle], { anchor: pendingSingle, focus: pendingSingle });
+      if (cell && cell.dataset.id === pendingSingle) setSelection([pendingSingle], { anchor: pendingSingle, focus: pendingSingle });
       pendingSingle = null;
     }
   });
   canvas.addEventListener('dblclick', (e) => {
     const cell = e.target.closest('.cell');
-    if (cell) bus.emit('open', Number(cell.dataset.id));
+    if (cell) bus.emit('open', cell.dataset.id);
   });
   canvas.addEventListener('contextmenu', (e) => {
     const cell = e.target.closest('.cell');
     e.preventDefault();
     if (cell) {
-      const id = Number(cell.dataset.id);
+      const id = cell.dataset.id;
       if (!state.selection.has(id)) setSelection([id], { anchor: id, focus: id });
       bus.emit('cell-context', { x: e.clientX, y: e.clientY, id });
     }
@@ -473,7 +490,7 @@ function installMouse() {
     const cell = e.target.closest('.cell');
     if (!cell) return;
     pendingSingle = null;
-    const id = Number(cell.dataset.id);
+    const id = cell.dataset.id;
     if (!state.selection.has(id)) setSelection([id], { anchor: id, focus: id });
     const ids = [...state.selection];
     e.dataTransfer.setData('text/x-photo-ids', JSON.stringify(ids));
