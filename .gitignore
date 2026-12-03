@@ -1,0 +1,7 @@
+node_modules/
+src-tauri/target/
+src-tauri/target-test/
+src-tauri/gen/
+Picasa_orginal/
+.vscode/
+*.p2tmp

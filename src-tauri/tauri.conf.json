@@ -1,0 +1,54 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Matisio",
+  "version": "0.1.0",
+  "identifier": "de.privat.matisio",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "appDirectoriesOverride": {
+      "data": "$DATA/de.privat.picasa2",
+      "localData": "$LOCALDATA/de.privat.picasa2"
+    },
+    "windows": [
+      {
+        "label": "main",
+        "title": "Matisio",
+        "width": 1400,
+        "height": 900,
+        "minWidth": 900,
+        "minHeight": 600,
+        "center": true,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Privat",
+    "shortDescription": "Lokale Fotoverwaltung im Stil von Picasa 3",
+    "longDescription": "Schnelle, lokale Fotoverwaltung mit Picasa-kompatiblen Metadaten (.picasa.ini, IPTC/XMP), nicht-destruktiver Bildbearbeitung, Alben, Stichwörtern und Personen.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["German", "English"],
+        "displayLanguageSelector": false,
+        "installerHooks": "nsis-hooks.nsh"
+      }
+    }
+  }
+}

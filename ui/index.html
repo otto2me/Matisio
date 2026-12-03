@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Matisio</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <!-- Menüleiste -->
+  <div id="menubar" class="menubar"></div>
+
+  <!-- Werkzeugleiste (Picasa: Importieren … Suche / Filter) -->
+  <div id="toolbar" class="toolbar">
+    <button id="tb-add" class="tb-big" title="Ordner hinzufügen"><span class="ico">＋</span>Ordner hinzufügen</button>
+    <button id="tb-manager" class="tb-big" title="Ordner-Manager"><span class="ico">🗂</span>Ordner-Manager</button>
+    <div class="tb-spacer"></div>
+    <div class="filterbar">
+      <span class="fb-label">Filter:</span>
+      <button class="fb" data-filter="starred" title="Nur Fotos mit Stern">★</button>
+      <button class="fb" data-filter="videos" title="Nur Videos">🎞</button>
+      <button class="fb" data-filter="faces" title="Nur Fotos mit Gesichtern">☺</button>
+      <button class="fb" data-filter="geo" title="Nur Fotos mit Geodaten">🌐</button>
+      <button class="fb" data-filter="edited" title="Nur bearbeitete Fotos">✎</button>
+      <div class="timefilter" title="Zeitfilter: nur neuere Fotos anzeigen">
+        <input id="time-slider" type="range" min="0" max="1000" value="0">
+        <span id="time-label"></span>
+      </div>
+    </div>
+    <div class="search">
+      <input id="search" type="search" placeholder="Suchen (Name, Stichwort, Person, Album, Ort …)" autocomplete="off">
+    </div>
+  </div>
+
+  <!-- Hauptbereich -->
+  <div id="main" class="main">
+    <aside id="library" class="library"></aside>
+    <div id="splitter" class="splitter"></div>
+    <section id="center" class="center">
+      <div id="lightbox" class="lightbox" tabindex="0">
+        <div id="lb-canvas" class="lb-canvas"></div>
+        <div id="lb-band" class="lb-band hidden"></div>
+      </div>
+      <div id="lb-empty" class="lb-empty hidden"></div>
+    </section>
+    <aside id="rightpanel" class="rightpanel hidden"></aside>
+  </div>
+
+  <!-- Fotoablage (Photo Tray) + Aktionen -->
+  <footer id="tray" class="tray">
+    <div class="tray-left">
+      <div class="tray-buttons">
+        <button id="tray-hold" title="Auswahl halten (bleibt beim Ordnerwechsel erhalten)">📌</button>
+        <button id="tray-clear" title="Auswahl und Ablage leeren">✕</button>
+      </div>
+      <div id="tray-thumbs" class="tray-thumbs"></div>
+      <div id="tray-info" class="tray-info">Kein Foto ausgewählt</div>
+    </div>
+    <div class="tray-actions">
+      <button data-act="rotl" title="Links drehen (Strg+Umschalt+R)">↺</button>
+      <button data-act="rotr" title="Rechts drehen (Strg+R)">↻</button>
+      <button data-act="star" title="Stern vergeben/entfernen (Leertaste)">★</button>
+      <button data-act="tags" title="Stichwörter (Strg+T)">🏷</button>
+      <button data-act="album" title="Zu Album hinzufügen">📁</button>
+      <button data-act="reveal" title="Im Explorer anzeigen">📂</button>
+    </div>
+    <div class="tray-big">
+      <button data-act="slideshow" class="big"><span class="ico">▶</span>Diashow</button>
+      <button data-act="export" class="big"><span class="ico">⇪</span>Exportieren</button>
+      <button data-act="edit" class="big"><span class="ico">✎</span>Bearbeiten</button>
+    </div>
+    <div class="tray-zoom">
+      <span class="small">▫</span>
+      <input id="thumb-size" type="range" min="64" max="320" value="144" title="Thumbnail-Größe">
+      <span class="large">◻</span>
+    </div>
+  </footer>
+  <div id="statusbar" class="statusbar"><span id="status-left"></span><span id="status-right"></span></div>
+
+  <!-- Bearbeitungsansicht (Viewer) -->
+  <div id="viewer" class="viewer hidden"></div>
+  <!-- Diashow -->
+  <div id="slideshow" class="slideshow hidden"></div>
+  <!-- Dialoge / Kontextmenüs -->
+  <div id="overlay-root"></div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
